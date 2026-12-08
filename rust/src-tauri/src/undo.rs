@@ -56,6 +56,7 @@ mod tests {
 
     #[test]
     fn undo_keeps_new_copies_and_current_preferences() {
+        let shortcut = crate::settings::SHORTCUTS[2];
         let mut store = ClipStore::default();
         store.add("old", "", "", 1000.0);
         let before = store.clone();
@@ -70,7 +71,7 @@ mod tests {
             .mutate(
                 "settings",
                 &[],
-                Some(&json!({"theme":"dark","shortcut":"Alt+V"})),
+                Some(&json!({"theme":"dark","shortcut":shortcut})),
                 2000.0,
             )
             .unwrap();
@@ -85,7 +86,7 @@ mod tests {
             vec!["new copy", "old"]
         );
         assert_eq!(restored.settings.theme, "dark");
-        assert_eq!(restored.settings.shortcut, "Alt+V");
+        assert_eq!(restored.settings.shortcut, shortcut);
         assert!(restored.paused);
     }
 
