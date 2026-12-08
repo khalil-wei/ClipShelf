@@ -2,6 +2,11 @@ use crate::content::trim;
 use serde::Serialize;
 use serde_json::Value;
 
+#[cfg(target_os = "windows")]
+pub const SHORTCUTS: [&str; 3] = ["Ctrl+Shift+V", "Ctrl+Alt+V", "Alt+V"];
+#[cfg(target_os = "macos")]
+pub const SHORTCUTS: [&str; 3] = ["Cmd+Shift+V", "Cmd+Option+V", "Option+V"];
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Settings {
@@ -30,7 +35,7 @@ impl Default for Settings {
             hide_on_blur: true,
             height: 390,
             retention_days: 0,
-            shortcut: "Ctrl+Shift+V".into(),
+            shortcut: SHORTCUTS[0].into(),
             separator: "\n".into(),
             capture_images: true,
             always_plain_text: false,
@@ -65,6 +70,10 @@ impl Settings {
                 *target = value.as_bool().ok_or("设置无效")?;
             }
         }
+        #[cfg(target_os = "macos")]
+        if next.open_at_login {
+            return Err("此版本暂不支持登录时启动");
+        }
         if let Some(value) = values.get("ignoredApps") {
             let error = "请输入应用进程名，每行一个，最多 50 个";
             let apps = value
@@ -87,6 +96,10 @@ impl Settings {
                     cleaned.push(name.to_owned());
                 }
             }
+            #[cfg(target_os = "macos")]
+            if !cleaned.is_empty() {
+                return Err("macOS 暂不支持按应用排除");
+            }
             next.ignored_apps = cleaned;
         }
         if let Some(value) = values.get("height") {
@@ -104,12 +117,7 @@ impl Settings {
             next.retention_days = days as u32;
         }
         for (key, target, choices, error) in [
-            (
-                "shortcut",
-                &mut next.shortcut,
-                &["Ctrl+Shift+V", "Ctrl+Alt+V", "Alt+V"][..],
-                "快捷键无效",
-            ),
+            ("shortcut", &mut next.shortcut, &SHORTCUTS[..], "快捷键无效"),
             (
                 "separator",
                 &mut next.separator,
@@ -152,21 +160,35 @@ mod tests {
     }
 
     #[test]
-    fn settings_keep_legacy_names_defaults_and_compact_height() {
+    fn settings_keep_defaults_and_compact_height() {
         let mut settings = Settings::default();
+        #[cfg(target_os = "windows")]
+        {
+            settings
+                .configure(&json!({"ignoredApps":[" Code.exe ","Code.exe",""]}))
+                .unwrap();
+            assert_eq!(settings.ignored_apps, vec!["Code.exe"]);
+        }
+        #[cfg(target_os = "macos")]
+        assert!(settings
+            .configure(&json!({"ignoredApps":["com.example.fixture"]}))
+            .is_err());
         settings
-            .configure(
-                &json!({"height":302,"compact":true,"ignoredApps":[" Code.exe ","Code.exe",""]}),
-            )
+            .configure(&json!({"height":302,"compact":true}))
             .unwrap();
-        assert_eq!(settings.ignored_apps, vec!["Code.exe"]);
         settings.configure(&json!({"compact":false})).unwrap();
         assert_eq!(settings.height, 390);
         let value = serde_json::to_value(&settings).unwrap();
         assert_eq!(value.get("captureImages"), Some(&json!(true)));
         assert_eq!(value.get("retentionDays"), Some(&json!(0)));
         assert_eq!(value.get("separator"), Some(&json!("\n")));
-        assert_eq!(value.get("shortcut"), Some(&json!("Ctrl+Shift+V")));
+        assert_eq!(value.get("shortcut"), Some(&json!(SHORTCUTS[0])));
+        for shortcut in SHORTCUTS {
+            assert!(shortcut
+                .parse::<tauri_plugin_global_shortcut::Shortcut>()
+                .is_ok());
+            assert!(settings.configure(&json!({"shortcut":shortcut})).is_ok());
+        }
     }
 
     #[test]

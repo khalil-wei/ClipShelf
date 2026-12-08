@@ -1,4 +1,5 @@
 use crate::{crypto, store::ImageMetadata};
+#[cfg(target_os = "windows")]
 use base64::{engine::general_purpose::STANDARD, Engine};
 use image::{DynamicImage, ImageFormat, ImageReader};
 use sha2::{Digest, Sha256};
@@ -34,10 +35,18 @@ fn pixel_key(image: &DynamicImage) -> Option<String> {
     }
     Some(format!("{:x}", digest.finalize()))
 }
+fn is_link(meta: &fs::Metadata) -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::fs::MetadataExt;
+        meta.file_attributes() & 0x400 != 0
+    }
+    #[cfg(target_os = "macos")]
+    meta.is_symlink()
+}
 pub fn regular(path: &Path) -> Result<fs::Metadata, String> {
-    use std::os::windows::fs::MetadataExt;
     let meta = fs::symlink_metadata(path).map_err(|_| "文件无法读取")?;
-    if !meta.is_file() || meta.file_attributes() & 0x400 != 0 {
+    if !meta.is_file() || is_link(&meta) {
         return Err("文件不能是链接或目录".into());
     }
     Ok(meta)
@@ -50,16 +59,22 @@ pub fn exists(path: &Path) -> Result<bool, String> {
     }
 }
 pub fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    let temp = path.with_file_name(format!(
-        ".{}.{}.tmp",
-        path.file_name().ok_or("保存路径无效")?.to_string_lossy(),
-        uuid::Uuid::new_v4()
-    ));
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&temp)
-        .map_err(|_| "无法创建临时文件")?;
+    let name = path.file_name().ok_or("保存路径无效")?;
+    let id = uuid::Uuid::new_v4();
+    let temp = path.with_file_name(if cfg!(target_os = "macos") {
+        // 导出文件名可能已接近文件系统限长，临时名不复用用户文件名。
+        format!(".clipshelf.{id}.tmp")
+    } else {
+        format!(".{}.{id}.tmp", name.to_string_lossy())
+    });
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(&temp).map_err(|_| "无法创建临时文件")?;
     let result = (|| {
         file.write_all(bytes).map_err(|_| "文件写入失败")?;
         file.sync_all().map_err(|_| "文件同步失败")?;
@@ -69,11 +84,23 @@ pub fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let result = result.and_then(|_| {
         fs::rename(&temp, path).map_err(|_| "文件替换失败，已保留上次成功保存的数据")
     });
-    // 只删除本次创建的固定临时文件，启动时另行处理崩溃遗留。
+    // 失败时只删除本次创建的临时文件。
     if result.is_err() {
         let _ = fs::remove_file(&temp);
     }
     result.map_err(str::to_owned)
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+fn atomic_export_can_replace_a_long_filename() {
+    let directory = std::env::temp_dir().join(format!("clipshelf-export-{}", uuid::Uuid::new_v4()));
+    fs::create_dir(&directory).unwrap();
+    let path = directory.join(format!("{}.png", "a".repeat(240)));
+    fs::write(&path, b"original").unwrap();
+    atomic_write(&path, b"replacement").unwrap();
+    assert_eq!(fs::read(&path).unwrap(), b"replacement");
+    fs::remove_dir_all(directory).unwrap();
 }
 pub fn decode(bytes: &[u8]) -> Result<DynamicImage, String> {
     if bytes.len() > 16 * 1024 * 1024 {
@@ -134,13 +161,8 @@ pub struct MediaStore {
 impl MediaStore {
     pub fn open(directory: PathBuf) -> Result<Self, String> {
         fs::create_dir_all(&directory).map_err(|_| "无法创建图片目录")?;
-        use std::os::windows::fs::MetadataExt;
-        if fs::symlink_metadata(&directory)
-            .map_err(|_| "图片目录无效")?
-            .file_attributes()
-            & 0x400
-            != 0
-        {
+        let metadata = fs::symlink_metadata(&directory).map_err(|_| "图片目录无效")?;
+        if is_link(&metadata) {
             return Err("图片目录不能是链接".into());
         }
         Ok(Self {
@@ -277,6 +299,7 @@ impl MediaStore {
             .retain(|_, image| keep.contains(&image.media_id));
         Ok(())
     }
+    #[cfg(target_os = "windows")]
     pub fn import_legacy(
         &mut self,
         old: &Path,

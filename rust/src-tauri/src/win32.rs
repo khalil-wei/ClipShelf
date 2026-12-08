@@ -810,28 +810,6 @@ pub fn listen(events: Sender<()>) -> bool {
     });
     rx.recv_timeout(Duration::from_secs(3)).unwrap_or(false)
 }
-pub fn export_name(title: &str, id: &str) -> String {
-    let source = if title.is_empty() {
-        format!("ClipShelf-{}", crate::utf16::prefix(id, 8))
-    } else {
-        title.to_owned()
-    };
-    let mut name = crate::utf16::units(&source);
-    for unit in &mut name {
-        if *unit < 32 || [60, 62, 58, 34, 47, 92, 124, 63, 42].contains(unit) {
-            *unit = 95;
-        }
-    }
-    while name.last().is_some_and(|unit| [46, 32].contains(unit)) {
-        name.pop();
-    }
-    name.truncate(80);
-    if name.is_empty() {
-        "ClipShelf".into()
-    } else {
-        crate::utf16::encode_units(&name)
-    }
-}
 pub fn choose_file(owner: isize, save: bool, default: &str) -> Result<Option<PathBuf>, String> {
     let mut buffer = vec![0u16; 32768];
     let initial: Vec<_> = crate::utf16::units(default)
@@ -1062,6 +1040,7 @@ fn startup_set_named(name: &str, value: bool) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::desktop::export_name;
     #[test]
     fn export_names_match_javascript_utf16_and_sanitizing_order() {
         assert_eq!(export_name("", "123456789"), "ClipShelf-12345678");

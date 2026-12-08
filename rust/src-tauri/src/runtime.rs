@@ -8,6 +8,7 @@ use crate::{
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::Serialize;
 use serde_json::{json, Value};
+#[cfg(target_os = "windows")]
 use std::os::windows::ffi::OsStrExt;
 use std::{
     collections::{HashMap, HashSet},
@@ -51,6 +52,7 @@ pub struct Runtime {
     pub error: String,
     pub events: bool,
     pub capture_blocked: bool,
+    pub capture_permission_denied: bool,
     pub dark: bool,
     pub shortcut: String,
     pub stack_shortcut: bool,
@@ -61,15 +63,54 @@ pub struct Runtime {
     pub directory: PathBuf,
     committed_media: HashSet<String>,
     updates: Updates,
+    #[cfg(target_os = "macos")]
+    _directory_lock: fs::File,
 }
 impl Runtime {
     pub fn load(directory: PathBuf, legacy: Option<&Path>) -> Result<Self, String> {
+        #[cfg(target_os = "windows")]
         fs::create_dir_all(&directory).map_err(|_| "无法创建数据目录")?;
+        #[cfg(target_os = "macos")]
+        let directory_lock = {
+            use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+            fs::DirBuilder::new()
+                .recursive(true)
+                .mode(0o700)
+                .create(&directory)
+                .map_err(|_| "无法创建数据目录")?;
+            if !fs::symlink_metadata(&directory)
+                .map_err(|_| "数据目录无效")?
+                .is_dir()
+            {
+                return Err("数据目录不能是链接".into());
+            }
+            let _ = legacy;
+            // 单实例插件异步绑定套接字；加载历史前锁定同一目录，防止并发实例相互覆盖数据。
+            let lock = fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .create(true)
+                .truncate(false)
+                .mode(0o600)
+                .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+                .open(directory.join(".history.lock"))
+                .map_err(|_| "无法打开历史目录锁")?;
+            if !lock.metadata().map_err(|_| "无法检查历史目录锁")?.is_file() {
+                return Err("历史目录锁须为普通文件".into());
+            }
+            lock.try_lock().map_err(|error| match error {
+                fs::TryLockError::WouldBlock => "另一个 ClipShelf 实例正在使用此历史目录",
+                fs::TryLockError::Error(_) => "无法锁定历史目录",
+            })?;
+            lock
+        };
         let history = directory.join("history.enc");
-        let mut media = MediaStore::open(directory.join("media"))?;
-        let mut migrated = false;
+        let media = MediaStore::open(directory.join("media"))?;
+        #[cfg(target_os = "windows")]
+        let mut media = media;
         let mut pixel_index = HashMap::new();
         let history_exists = media::exists(&history)?;
+        #[cfg(target_os = "windows")]
         let legacy = if !history_exists {
             if let Some(old) = legacy {
                 if media::exists(&old.join("history.enc"))? {
@@ -83,7 +124,7 @@ impl Runtime {
         } else {
             None
         };
-        let store = if history_exists {
+        let (store, migrated) = if history_exists {
             let info = media::regular(&history)?;
             if info.len() > 512 * 1024 * 1024 {
                 return Err("历史文件过大，已保留原文件".into());
@@ -103,29 +144,36 @@ impl Runtime {
                     }
                 }
             }
-            ClipStore::from_snapshot(&value, now())?
-        } else if let Some(old) = legacy {
-            if fs::canonicalize(old).ok() == fs::canonicalize(&directory).ok() {
-                return Err("迁移源目录和目标目录不能相同".into());
-            }
-            let codec = crypto::LegacyCodec::open(old)?;
-            let source = old.join("history.enc");
-            if media::regular(&source)?.len() > 512 * 1024 * 1024 {
-                return Err("旧版历史过大".into());
-            }
-            let bytes = codec.decrypt(&fs::read(source).map_err(|_| "旧版历史读取失败")?)?;
-            let value =
-                crate::utf16::legacy_json(&bytes).map_err(|_| "旧版历史内容无效，已保留原文件")?;
-            let store = ClipStore::from_snapshot(&value, now())?;
-            for item in &store.items {
-                if let Some(image) = &item.image {
-                    media.import_legacy(old, &codec, &image.media_id)?;
+            (ClipStore::from_snapshot(&value, now())?, false)
+        } else {
+            #[cfg(target_os = "windows")]
+            {
+                if let Some(old) = legacy {
+                    if fs::canonicalize(old).ok() == fs::canonicalize(&directory).ok() {
+                        return Err("迁移源目录和目标目录不能相同".into());
+                    }
+                    let codec = crypto::LegacyCodec::open(old)?;
+                    let source = old.join("history.enc");
+                    if media::regular(&source)?.len() > 512 * 1024 * 1024 {
+                        return Err("旧版历史过大".into());
+                    }
+                    let bytes =
+                        codec.decrypt(&fs::read(source).map_err(|_| "旧版历史读取失败")?)?;
+                    let value = crate::utf16::legacy_json(&bytes)
+                        .map_err(|_| "旧版历史内容无效，已保留原文件")?;
+                    let store = ClipStore::from_snapshot(&value, now())?;
+                    for item in &store.items {
+                        if let Some(image) = &item.image {
+                            media.import_legacy(old, &codec, &image.media_id)?;
+                        }
+                    }
+                    (store, true)
+                } else {
+                    (ClipStore::default(), false)
                 }
             }
-            migrated = true;
-            store
-        } else {
-            ClipStore::default()
+            #[cfg(target_os = "macos")]
+            (ClipStore::default(), false)
         };
         let committed_media = store
             .items
@@ -140,6 +188,7 @@ impl Runtime {
             error: String::new(),
             events: false,
             capture_blocked: false,
+            capture_permission_denied: false,
             dark: false,
             shortcut: String::new(),
             stack_shortcut: false,
@@ -150,6 +199,8 @@ impl Runtime {
             directory,
             committed_media,
             updates: Updates::default(),
+            #[cfg(target_os = "macos")]
+            _directory_lock: directory_lock,
         };
         runtime
             .media
@@ -162,6 +213,19 @@ impl Runtime {
         runtime.collect();
         Ok(runtime)
     }
+
+    #[cfg(any(test, target_os = "macos"))]
+    pub(crate) fn update_capture_permission(&mut self, sequence: u32, denied: bool) -> bool {
+        if self.capture_permission_denied == denied {
+            return false;
+        }
+        self.capture_permission_denied = denied;
+        // 恢复权限后从下一次复制开始，跳过权限受限期间已经在剪贴板上的内容。
+        self.last_sequence = sequence;
+        self.last_signature.clear();
+        true
+    }
+
     pub fn save(&mut self) -> Result<(), String> {
         let bytes = serde_json::to_vec(&Saved {
             snapshot: &self.store,
@@ -263,7 +327,14 @@ impl Runtime {
         let image = media::load_image(path)?;
         let title = path
             .file_stem()
-            .map(|name| crate::utf16::encode_units(&name.encode_wide().collect::<Vec<_>>()))
+            .map(|name| {
+                #[cfg(target_os = "windows")]
+                {
+                    crate::utf16::encode_units(&name.encode_wide().collect::<Vec<_>>())
+                }
+                #[cfg(target_os = "macos")]
+                crate::utf16::encode(&name.to_string_lossy())
+            })
             .unwrap_or_default();
         let title = prefix(crate::content::trim(&title), 100).into_owned();
         self.commit_image(image, None, Some(title))
@@ -451,7 +522,7 @@ impl Runtime {
             .bodies
             .retain(|id, _| descriptors.contains_key(id));
         let queue:Vec<_>=self.queue.iter().filter_map(|id|self.store.items.iter().find(|item|&item.id==id)).map(|item|json!({"id":item.id,"title":if item.title.is_empty(){if item.image.is_some(){"图片".to_owned()}else{prefix(&item.text,60).into_owned()}}else{item.title.clone()},"kind":item.kind})).collect();
-        let mut header = json!({"groups":self.store.groups,"settings":self.store.settings,"paused":self.store.paused,"pauseUntil":self.store.pause_until,"stack":queue,"status":{"version":env!("CARGO_PKG_VERSION"),"shortcut":self.shortcut,"native":true,"events":self.events,"reconnecting":false,"dark":self.dark,"error":self.error,"canUndo":self.undo.is_some(),"startupSupported":true,"captureBlocked":self.capture_blocked,"stackShortcut":self.stack_shortcut}});
+        let mut header = json!({"groups":self.store.groups,"settings":self.store.settings,"paused":self.store.paused,"pauseUntil":self.store.pause_until,"stack":queue,"status":{"version":env!("CARGO_PKG_VERSION"),"platform":std::env::consts::OS,"shortcut":self.shortcut,"native":true,"events":self.events,"reconnecting":false,"dark":self.dark,"error":self.error,"canUndo":self.undo.is_some(),"startupSupported":cfg!(target_os = "windows"),"captureBlocked":self.capture_blocked,"capturePermissionDenied":self.capture_permission_denied,"stackShortcut":self.stack_shortcut}});
         let base = self.updates.revision;
         self.updates.revision += 1;
         header["revision"] = json!(self.updates.revision);
@@ -526,4 +597,70 @@ pub fn prepare_paste(
         },
         media_id: None,
     })
+}
+
+#[cfg(test)]
+#[test]
+fn restored_capture_permission_skips_the_existing_clipboard_contents() {
+    let directory =
+        std::env::temp_dir().join(format!("clipshelf-permission-{}", uuid::Uuid::new_v4()));
+    let mut runtime = Runtime::load(directory.clone(), None).unwrap();
+    assert_eq!(
+        runtime.packet(true)["status"]["capturePermissionDenied"],
+        false
+    );
+
+    runtime.last_signature = "synthetic signature".into();
+    assert!(runtime.update_capture_permission(1, true));
+    assert_eq!(
+        runtime.packet(true)["status"]["capturePermissionDenied"],
+        true
+    );
+    assert!(!runtime.update_capture_permission(2, true));
+    assert!(runtime.update_capture_permission(3, false));
+    assert_eq!(
+        runtime.packet(true)["status"]["capturePermissionDenied"],
+        false
+    );
+    assert!(runtime.last_signature.is_empty());
+    assert!(!runtime.update_capture_permission(4, false));
+    assert_eq!(runtime.last_sequence, 3);
+
+    drop(runtime);
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn history_directory_cannot_open_twice_until_first_runtime_closes() {
+        let directory =
+            std::env::temp_dir().join(format!("clipshelf-lock-{}", uuid::Uuid::new_v4()));
+        let first = Runtime::load(directory.clone(), None).unwrap();
+        assert_eq!(
+            Runtime::load(directory.clone(), None).err().as_deref(),
+            Some("另一个 ClipShelf 实例正在使用此历史目录")
+        );
+        drop(first);
+        drop(Runtime::load(directory.clone(), None).unwrap());
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn history_directory_lock_rejects_a_symbolic_link() {
+        let directory =
+            std::env::temp_dir().join(format!("clipshelf-lock-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&directory).unwrap();
+        let target = directory.join("fixture");
+        fs::write(&target, b"synthetic fixture").unwrap();
+        std::os::unix::fs::symlink(&target, directory.join(".history.lock")).unwrap();
+        assert_eq!(
+            Runtime::load(directory.clone(), None).err().as_deref(),
+            Some("无法打开历史目录锁")
+        );
+        assert_eq!(fs::read(target).unwrap(), b"synthetic fixture");
+        fs::remove_dir_all(directory).unwrap();
+    }
 }

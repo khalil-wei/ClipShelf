@@ -1,30 +1,25 @@
 #!/usr/bin/env node
-// 以 MinGW 工具链环境运行 Tauri CLI。
-// 本机没有 MSVC 链接器，rustc 需要 DLL 工具(dlltool)在 PATH 中；
-// 同时把 TMP/TEMP 指到工作区，避免受限令牌下 gcc 无法创建临时文件。
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { dirname, join, resolve } from 'node:path';
+import { delimiter, dirname, join, resolve } from 'node:path';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, '..');
-const workspace = root;
-
-const mingwBin = process.env.CLIPSHELF_MINGW_BIN || resolve(root, '..', '..', 'tools', 'mingw64', 'bin');
-if (!existsSync(join(mingwBin, 'dlltool.exe'))) {
-  console.error(`[clipshelf] 未找到 MinGW binutils: ${mingwBin}`);
-  console.error('[clipshelf] 设置 CLIPSHELF_MINGW_BIN 指向 mingw64\\bin 目录，或安装 Visual Studio Build Tools 后删除 src-tauri/.cargo/config.toml。');
-  process.exit(1);
-}
-
-const tmp = join(workspace, '.tmp');
+const windows = process.platform === 'win32';
+const mac = process.platform === 'darwin';
 const args = process.argv.slice(2);
 const cargoMode = args[0] === '--cargo';
 if (cargoMode) args.shift();
 const updateRelease = !cargoMode && args[0] === 'build-update';
-const bundleBuild = !cargoMode && (updateRelease || (args[0] === 'build' && !args.includes('--no-bundle')));
+if (!windows && !mac || updateRelease && !windows) {
+  console.error(updateRelease ? '[clipshelf] 当前仅 Windows 支持构建签名更新包。' : '[clipshelf] 请选择 Windows 或 macOS 构建。');
+  process.exit(1);
+}
+
+const target = windows ? 'x86_64-pc-windows-gnu' : 'aarch64-apple-darwin';
+const bundleBuild = windows && !cargoMode && (updateRelease || (args[0] === 'build' && !args.includes('--no-bundle')));
 const tauriDir = join(root, 'src-tauri');
 const { productName, version } = bundleBuild ? JSON.parse(readFileSync(join(tauriDir, 'tauri.conf.json'), 'utf8')) : {};
 const releaseDir = updateRelease ? join(root, 'dist', 'updates', `v${version}`) : null;
@@ -56,8 +51,34 @@ function zipInstaller(directory, installer) {
   return archive;
 }
 
-mkdirSync(tmp, { recursive: true });
 const cargoBin = join(homedir(), '.cargo', 'bin');
+const env = {
+  ...process.env,
+  PATH: [cargoBin, process.env.PATH].join(delimiter),
+  CARGO_BUILD_TARGET: target,
+  CLIPSHELF_DATA_DIR: process.env.CLIPSHELF_DATA_DIR ?? join(root, '.data'),
+};
+if (windows) {
+  const mingwBin = process.env.CLIPSHELF_MINGW_BIN || resolve(root, '..', '..', 'tools', 'mingw64', 'bin');
+  if (!existsSync(join(mingwBin, 'dlltool.exe'))) {
+    console.error(`[clipshelf] 未找到 MinGW binutils: ${mingwBin}`);
+    console.error('[clipshelf] 请将 CLIPSHELF_MINGW_BIN 指向 mingw64\\bin 目录。');
+    process.exit(1);
+  }
+  const tmp = join(root, '.tmp');
+  mkdirSync(tmp, { recursive: true });
+  // 受限令牌下 gcc 可能无法写入系统临时目录。
+  Object.assign(env, { PATH: [mingwBin, env.PATH].join(delimiter), TMP: tmp, TEMP: tmp });
+}
+if (!cargoMode && ['dev', 'build', 'bundle'].includes(args[0]) && !args.some(arg => /^(--target(?:=|$)|-t$)/.test(arg))) {
+  args.splice(1, 0, '--target', target);
+}
+if (mac && !cargoMode && args[0] === 'dev') {
+  const separator = args.indexOf('--');
+  const options = separator < 0 ? args : args.slice(0, separator);
+  // 面板只加载 Tauri 本地资源，内置 HTTP 开发服务器会被导航策略拒绝。
+  if (!options.includes('--no-dev-server')) args.splice(1, 0, '--no-dev-server');
+}
 const command = cargoMode ? 'cargo' : process.execPath;
 const commandArgs = cargoMode ? args : [join(root, 'node_modules', '@tauri-apps', 'cli', 'tauri.js'), ...args];
 
@@ -66,13 +87,7 @@ const child = spawn(command, commandArgs, {
   cwd: cargoMode ? join(root, 'src-tauri') : root,
   stdio: 'inherit',
   windowsHide: true,
-  env: {
-    ...process.env,
-    PATH: `${mingwBin};${cargoBin};${process.env.PATH}`,
-    TMP: tmp,
-    TEMP: tmp,
-    CLIPSHELF_DATA_DIR: process.env.CLIPSHELF_DATA_DIR ?? join(workspace, '.data'),
-  },
+  env,
 });
 
 child.on('error', error => {
@@ -82,7 +97,7 @@ child.on('error', error => {
 child.on('exit', code => {
   if (code !== 0 || !bundleBuild) process.exit(code ?? 1);
   try {
-    const bundle = join(tauriDir, 'target', 'x86_64-pc-windows-gnu', 'release', 'bundle', 'nsis');
+    const bundle = join(tauriDir, 'target', target, 'release', 'bundle', 'nsis');
     const installer = `${productName}_${version}_x64-setup.exe`;
     if (!existsSync(join(bundle, installer))) throw new Error(`NSIS installer not found: ${installer}`);
     if (!updateRelease) {

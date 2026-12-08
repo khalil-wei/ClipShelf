@@ -1,8 +1,11 @@
+#[cfg(target_os = "windows")]
 use std::path::PathBuf;
 
 pub mod content;
 pub mod crypto;
 mod desktop;
+#[cfg(target_os = "macos")]
+mod macos;
 pub mod media;
 pub mod runtime;
 mod serial;
@@ -10,8 +13,10 @@ pub mod settings;
 pub mod store;
 pub mod undo;
 pub mod utf16;
+#[cfg(target_os = "windows")]
 pub mod win32;
 
+#[cfg(target_os = "windows")]
 fn data_dir() -> PathBuf {
     resolve_data_dir(
         std::env::var_os("CLIPSHELF_DATA_DIR").map(PathBuf::from),
@@ -19,6 +24,7 @@ fn data_dir() -> PathBuf {
     )
 }
 
+#[cfg(target_os = "windows")]
 fn resolve_data_dir(override_dir: Option<PathBuf>, appdata: Option<PathBuf>) -> PathBuf {
     if let Some(dir) = override_dir {
         return dir;
@@ -33,7 +39,7 @@ pub fn run() {
     desktop::run();
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "windows"))]
 mod tests {
     use super::*;
     #[test]

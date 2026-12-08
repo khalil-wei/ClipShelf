@@ -1,9 +1,14 @@
+#[cfg(target_os = "macos")]
+use crate::macos as platform;
+#[cfg(target_os = "windows")]
+use crate::win32 as platform;
 use crate::{
     media,
     runtime::{now, prepare_paste, Runtime},
-    win32,
+    settings::SHORTCUTS,
 };
 use serde_json::{json, Value};
+#[cfg(target_os = "windows")]
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::{
     path::PathBuf,
@@ -16,6 +21,7 @@ use std::{
 };
 use tauri::{Emitter, Manager, RunEvent, WebviewWindow, WindowEvent};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
+#[cfg(target_os = "windows")]
 use tauri_plugin_updater::{Update, UpdaterExt};
 
 pub struct AppState {
@@ -27,7 +33,9 @@ pub struct AppState {
     hiding: AtomicBool,
     quitting: AtomicBool,
     flushed: AtomicBool,
+    #[cfg(target_os = "windows")]
     updating: AtomicBool,
+    #[cfg(target_os = "windows")]
     available_update: Mutex<Option<Update>>,
     target: AtomicIsize,
     visibility: AtomicU64,
@@ -48,7 +56,9 @@ impl AppState {
             hiding: AtomicBool::new(false),
             quitting: AtomicBool::new(false),
             flushed: AtomicBool::new(false),
+            #[cfg(target_os = "windows")]
             updating: AtomicBool::new(false),
+            #[cfg(target_os = "windows")]
             available_update: Mutex::new(None),
             target: AtomicIsize::new(0),
             visibility: AtomicU64::new(0),
@@ -66,7 +76,7 @@ impl Drop for Flag<'_> {
         self.0.store(false, Ordering::SeqCst);
     }
 }
-#[cfg(test)]
+#[cfg(all(test, target_os = "windows"))]
 mod update_tests {
     use super::*;
 
@@ -104,6 +114,7 @@ mod update_tests {
 fn state(app: &tauri::AppHandle) -> Arc<AppState> {
     app.state::<Arc<AppState>>().inner().clone()
 }
+#[cfg(target_os = "windows")]
 fn install_update(
     s: &AppState,
     install: impl FnOnce() -> Result<(), String>,
@@ -124,6 +135,7 @@ fn install_update(
         .map_err(|_| "历史保存失败，已停止更新。请确认磁盘可写后重试。")?;
     install()
 }
+#[cfg(target_os = "windows")]
 async fn update(
     app: &tauri::AppHandle,
     s: &Arc<AppState>,
@@ -183,9 +195,105 @@ async fn update(
 fn shelf(app: &tauri::AppHandle) -> Option<WebviewWindow> {
     app.get_webview_window("shelf")
 }
-fn hwnd(window: &WebviewWindow) -> isize {
+#[cfg(target_os = "windows")]
+fn window_target(window: &WebviewWindow) -> isize {
     window.hwnd().map(|h| h.0 as isize).unwrap_or(0)
 }
+#[cfg(target_os = "macos")]
+fn window_target(_: &WebviewWindow) -> isize {
+    std::process::id() as isize
+}
+
+#[cfg(target_os = "windows")]
+const PASTE_MODIFIER: Modifiers = Modifiers::CONTROL;
+#[cfg(target_os = "macos")]
+const PASTE_MODIFIER: Modifiers = Modifiers::SUPER;
+
+pub(crate) fn export_name(title: &str, id: &str) -> String {
+    let source = if title.is_empty() {
+        format!("ClipShelf-{}", crate::utf16::prefix(id, 8))
+    } else {
+        title.to_owned()
+    };
+    let mut name = crate::utf16::units(&source);
+    for unit in &mut name {
+        if *unit < 32 || [60, 62, 58, 34, 47, 92, 124, 63, 42].contains(unit) {
+            *unit = 95;
+        }
+    }
+    while name.last().is_some_and(|unit| [46, 32].contains(unit)) {
+        name.pop();
+    }
+    name.truncate(80);
+    if name.is_empty() {
+        "ClipShelf".into()
+    } else {
+        crate::utf16::encode_units(&name)
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn choose_file(
+    app: &tauri::AppHandle,
+    export: bool,
+    default: String,
+) -> Result<Option<PathBuf>, String> {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::{NSModalResponseOK, NSOpenPanel, NSSavePanel};
+    use objc2_foundation::{NSArray, NSString, NSURL};
+
+    let picture_dir = app.path().picture_dir().ok();
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    app.run_on_main_thread(move || {
+        let mtm = MainThreadMarker::new().expect("AppKit 文件对话框必须在主线程打开");
+        let png = NSString::from_str("public.png");
+        let url = if export {
+            let panel = NSSavePanel::savePanel(mtm);
+            // 文件类型由保存面板校验，避免用 PNG 数据覆盖其他格式的文件。
+            #[allow(deprecated)]
+            panel.setAllowedFileTypes(Some(&NSArray::from_slice(&[&*png])));
+            if let Some(directory) = picture_dir.and_then(|path| NSURL::from_file_path(&path)) {
+                panel.setDirectoryURL(Some(&directory));
+            }
+            panel.setNameFieldStringValue(&NSString::from_str(&crate::utf16::lossy(&default)));
+            (panel.runModal() == NSModalResponseOK)
+                .then(|| panel.URL())
+                .flatten()
+        } else {
+            let panel = NSOpenPanel::openPanel(mtm);
+            panel.setCanChooseDirectories(false);
+            panel.setAllowsMultipleSelection(false);
+            let jpeg = NSString::from_str("public.jpeg");
+            #[allow(deprecated)]
+            panel.setAllowedFileTypes(Some(&NSArray::from_slice(&[&*png, &*jpeg])));
+            (panel.runModal() == NSModalResponseOK)
+                .then(|| panel.URL())
+                .flatten()
+        };
+        let _ = tx.send(
+            url.map(|url| url.to_file_path().ok_or("无法读取文件路径"))
+                .transpose(),
+        );
+    })
+    .map_err(|_| "无法打开文件对话框")?;
+    rx.recv()
+        .map_err(|_| "无法打开文件对话框")?
+        .map_err(str::to_owned)
+}
+
+#[cfg(target_os = "macos")]
+fn error_dialog(message: &str) {
+    let Some(mtm) = objc2::MainThreadMarker::new() else {
+        eprintln!("{message}");
+        return;
+    };
+    let alert = objc2_app_kit::NSAlert::new(mtm);
+    alert.setMessageText(&objc2_foundation::NSString::from_str("ClipShelf"));
+    alert.setInformativeText(&objc2_foundation::NSString::from_str(message));
+    alert.runModal();
+}
+#[cfg(target_os = "windows")]
+use platform::error_dialog;
 pub fn broadcast(app: &tauri::AppHandle) {
     if let Some(window) = shelf(app) {
         if window.is_visible().unwrap_or(false) {
@@ -206,7 +314,7 @@ fn emit_packet(app: &tauri::AppHandle, packet: &Value) {
         }
     }
 }
-fn fit(app: &tauri::AppHandle, target: isize, height: Option<f64>) {
+fn fit(app: &tauri::AppHandle, _target: isize, height: Option<f64>) {
     let Some(window) = shelf(app) else {
         return;
     };
@@ -218,21 +326,60 @@ fn fit(app: &tauri::AppHandle, target: isize, height: Option<f64>) {
         f64::from(runtime.store.settings.height)
     });
     drop(runtime);
-    let (x, y, width, height, scale) = win32::work_area(target);
+    #[cfg(target_os = "windows")]
+    let (x, y, width, height, scale) = platform::work_area(_target);
+    #[cfg(target_os = "macos")]
+    let (x, y, width, height, scale) = {
+        let monitor = if window.is_visible().unwrap_or(false) {
+            window.current_monitor().ok().flatten()
+        } else {
+            use objc2_core_graphics::CGEvent;
+            // macOS 的显示器查找使用 Quartz 全局点坐标，Tauri 的光标查询返回物理像素。
+            CGEvent::new(None).and_then(|event| {
+                let position = CGEvent::location(Some(&event));
+                window
+                    .monitor_from_point(position.x, position.y)
+                    .ok()
+                    .flatten()
+            })
+        };
+        let Some(monitor) = monitor.or_else(|| window.primary_monitor().ok().flatten()) else {
+            return;
+        };
+        let area = monitor.work_area();
+        (
+            area.position.x,
+            area.position.y,
+            area.size.width as i32,
+            area.size.height as i32,
+            monitor.scale_factor(),
+        )
+    };
     let side_inset = (8.0 * scale).round() as i32;
     let bottom_inset = (4.0 * scale).round() as i32;
     let panel_height = (desired * scale)
         .round()
         .min(f64::from(height - side_inset - bottom_inset))
         .max(1.0) as u32;
-    let position =
-        tauri::PhysicalPosition::new(x + side_inset, y + height - panel_height as i32 - bottom_inset);
+    let position = tauri::PhysicalPosition::new(
+        x + side_inset,
+        y + height - panel_height as i32 - bottom_inset,
+    );
     let size = tauri::PhysicalSize::new((width - 2 * side_inset) as u32, panel_height);
-    if window.inner_size().ok() != Some(size) {
-        let _ = window.set_size(size);
+    #[cfg(target_os = "windows")]
+    let (same_scale, desired_size, desired_position) = (true, size, position);
+    #[cfg(target_os = "macos")]
+    // Tao 按窗口当前屏幕的倍率解释物理坐标，跨屏移动时必须传目标屏幕的逻辑坐标。
+    let (same_scale, desired_size, desired_position) = (
+        window.scale_factor().ok() == Some(scale),
+        size.to_logical::<f64>(scale),
+        position.to_logical::<f64>(scale),
+    );
+    if !same_scale || window.inner_size().ok() != Some(size) {
+        let _ = window.set_size(desired_size);
     }
-    if window.outer_position().ok() != Some(position) {
-        let _ = window.set_position(position);
+    if !same_scale || window.outer_position().ok() != Some(position) {
+        let _ = window.set_position(desired_position);
     }
 }
 fn hide(app: &tauri::AppHandle, immediate: bool) {
@@ -291,7 +438,9 @@ fn show(app: &tauri::AppHandle, target: Option<isize>) {
     }
     let _showing = Flag(&s.showing);
     s.visibility.fetch_add(1, Ordering::SeqCst);
-    let target = target.filter(|id| *id != hwnd(&window)).unwrap_or(0);
+    let target = target
+        .filter(|id| *id != window_target(&window))
+        .unwrap_or(0);
     s.target.store(target, Ordering::SeqCst);
     fit(app, target, None);
     let packet = s.runtime.lock().unwrap().packet(false);
@@ -306,11 +455,11 @@ fn toggle_shortcut(app: tauri::AppHandle) {
     if s.latch.swap(true, Ordering::SeqCst) {
         return;
     }
-    let target = win32::foreground();
+    let target = platform::foreground();
     std::thread::spawn(move || {
         let start = Instant::now();
         show(&app, Some(target));
-        while win32::key_down(0x56) || start.elapsed() < Duration::from_millis(180) {
+        while platform::key_down(0x56) || start.elapsed() < Duration::from_millis(180) {
             if s.quitting.load(Ordering::SeqCst) {
                 break;
             }
@@ -330,11 +479,12 @@ fn configure(app: &tauri::AppHandle, next: &crate::settings::Settings) -> Result
             .register(shortcut)
             .map_err(|_| format!("{} 已被其他应用占用，请选择其他快捷键", next.shortcut))?;
     }
-    if win32::startup_read() != next.open_at_login {
-        win32::startup_set(next.open_at_login)?;
+    #[cfg(target_os = "windows")]
+    if platform::startup_read() != next.open_at_login {
+        platform::startup_set(next.open_at_login)?;
     }
     // 新快捷键和系统设置成功后再释放旧键，失败仍可恢复原快捷键。
-    for old in ["Ctrl+Shift+V", "Ctrl+Alt+V", "Alt+V"] {
+    for old in SHORTCUTS {
         if old != next.shortcut {
             if let Ok(key) = Shortcut::from_str(old) {
                 let _ = app.global_shortcut().unregister(key);
@@ -376,9 +526,9 @@ fn use_content(
         return Ok(json!({"ok":true,"copied":copy_only,"simulated":true}));
     }
     let seq = if let Some(image) = image {
-        win32::write_image(hwnd(&window), &image)?
+        platform::write_image(window_target(&window), &image)?
     } else {
-        win32::write_text(hwnd(&window), &payload.text, &payload.html)?
+        platform::write_text(window_target(&window), &payload.text, &payload.html)?
     };
     {
         let mut runtime = s.runtime.lock().unwrap();
@@ -386,11 +536,14 @@ fn use_content(
         runtime.last_signature = if let Some(id) = &payload.media_id {
             format!("image:{id}")
         } else {
+            #[cfg(target_os = "windows")]
             let html = if payload.html.is_empty() {
                 String::new()
             } else {
-                win32::parse_html(&win32::html_bytes(&payload.html))
+                platform::parse_html(&platform::html_bytes(&payload.html))
             };
+            #[cfg(target_os = "macos")]
+            let html = &payload.html;
             media::hash(format!("{}\0{html}", payload.text).as_bytes())
         };
     }
@@ -402,7 +555,11 @@ fn use_content(
             "已复制。请从目标应用按 {shortcut} 呼出面板，再直接粘贴。"
         ));
     }
-    match win32::paste(target, hwnd(&window)) {
+    #[cfg(target_os = "windows")]
+    let result = platform::paste(target, window_target(&window));
+    #[cfg(target_os = "macos")]
+    let result = platform::paste(target, window_target(&window), seq);
+    match result {
         Ok(()) => {
             let mut runtime = s.runtime.lock().unwrap();
             if runtime.error.starts_with("已复制；自动粘贴失败") {
@@ -416,7 +573,16 @@ fn use_content(
             if !window.is_focused().unwrap_or(false) {
                 hide(app, true);
             }
-            let error = format!("已复制；自动粘贴失败，可回原窗口按 Ctrl+V。{error}");
+            #[cfg(target_os = "macos")]
+            if platform::sequence() != seq {
+                return Err("剪贴板内容已更新，请重新选择需要粘贴的记录。".into());
+            }
+            let key = if cfg!(target_os = "macos") {
+                "⌘V"
+            } else {
+                "Ctrl+V"
+            };
+            let error = format!("已复制；自动粘贴失败，可回原窗口按 {key}。{error}");
             notice_error(app, error.clone());
             Err(error)
         }
@@ -429,7 +595,7 @@ fn next_queue(
 ) -> Result<Value, String> {
     let s = state(app);
     if let Some(target) = captured_target {
-        if shelf(app).is_some_and(|window| hwnd(&window) != target) {
+        if shelf(app).is_some_and(|window| window_target(&window) != target) {
             s.target.store(target, Ordering::SeqCst);
         }
     }
@@ -467,8 +633,9 @@ fn dispatch(app: &tauri::AppHandle, command: &str, args: &Value) -> Result<Value
     match command {
         "state" => {
             let mut runtime = s.runtime.lock().unwrap();
+            #[cfg(target_os = "windows")]
             if !s.smoke {
-                runtime.store.settings.open_at_login = win32::startup_read();
+                runtime.store.settings.open_at_login = platform::startup_read();
             }
             Ok(runtime.packet(true))
         }
@@ -493,6 +660,12 @@ fn dispatch(app: &tauri::AppHandle, command: &str, args: &Value) -> Result<Value
         "mutate" => {
             let action = string(args, "action");
             let ids = ids(args.get("id"))?;
+            #[cfg(target_os = "macos")]
+            let sequence = if ["pause", "settings"].contains(&action) {
+                platform::sequence()
+            } else {
+                0
+            };
             let mut runtime = s.runtime.lock().unwrap();
             let capture_was_enabled = runtime.store.settings.capture_images;
             runtime.mutate(action, &ids, args.get("value"), |settings| {
@@ -505,7 +678,12 @@ fn dispatch(app: &tauri::AppHandle, command: &str, args: &Value) -> Result<Value
                     if !capture_was_enabled && runtime.store.settings.capture_images {
                         0
                     } else {
-                        win32::sequence()
+                        #[cfg(target_os = "windows")]
+                        {
+                            platform::sequence()
+                        }
+                        #[cfg(target_os = "macos")]
+                        sequence
                     };
             }
             let packet = runtime.packet(false);
@@ -542,7 +720,6 @@ fn dispatch(app: &tauri::AppHandle, command: &str, args: &Value) -> Result<Value
             if s.smoke {
                 return Ok(json!({"ok":true,"canceled":true}));
             }
-            let window = shelf(app).ok_or("面板不存在")?;
             let export = command == "image-export";
             let (default, bytes) = if export {
                 let mut runtime = s.runtime.lock().unwrap();
@@ -553,27 +730,36 @@ fn dispatch(app: &tauri::AppHandle, command: &str, args: &Value) -> Result<Value
                     .find(|item| item.id == string(args, "id"))
                     .ok_or("图片不存在")?;
                 let image = item.image.as_ref().ok_or("图片不存在")?.media_id.clone();
-                let name = win32::export_name(&item.title, &item.id);
-                let path = app
-                    .path()
-                    .picture_dir()
-                    .unwrap_or_else(|_| {
-                        std::env::var_os("USERPROFILE")
-                            .map(PathBuf::from)
-                            .unwrap_or_default()
-                            .join("Pictures")
-                    })
-                    .join(std::ffi::OsString::from_wide(&crate::utf16::units(
-                        &format!("{name}.png"),
-                    )));
-                (
-                    crate::utf16::encode_units(&path.as_os_str().encode_wide().collect::<Vec<_>>()),
-                    Some(runtime.media.read(&image, false)?),
-                )
+                let name = format!("{}.png", export_name(&item.title, &item.id));
+                (name, Some(runtime.media.read(&image, false)?))
             } else {
                 (String::new(), None)
             };
-            let Some(path) = win32::choose_file(hwnd(&window), export, &default)? else {
+            #[cfg(target_os = "windows")]
+            let path = {
+                let window = shelf(app).ok_or("面板不存在")?;
+                let default = if export {
+                    let path = app
+                        .path()
+                        .picture_dir()
+                        .unwrap_or_else(|_| {
+                            std::env::var_os("USERPROFILE")
+                                .map(PathBuf::from)
+                                .unwrap_or_default()
+                                .join("Pictures")
+                        })
+                        .join(std::ffi::OsString::from_wide(&crate::utf16::units(
+                            &default,
+                        )));
+                    crate::utf16::encode_units(&path.as_os_str().encode_wide().collect::<Vec<_>>())
+                } else {
+                    default
+                };
+                platform::choose_file(window_target(&window), export, &default)?
+            };
+            #[cfg(target_os = "macos")]
+            let path = choose_file(app, export, default)?;
+            let Some(path) = path else {
                 return Ok(json!({"ok":true,"canceled":true}));
             };
             // 不等待用户关对话框，但用户确认后的文件写盘必须在退出保存屏障之前完成。
@@ -583,7 +769,11 @@ fn dispatch(app: &tauri::AppHandle, command: &str, args: &Value) -> Result<Value
                 return Err("应用正在退出".into());
             }
             if let Some(bytes) = bytes {
+                #[cfg(target_os = "windows")]
                 std::fs::write(path, bytes.as_ref()).map_err(|_| "图片导出失败")?;
+                #[cfg(target_os = "macos")]
+                media::atomic_write(&path, bytes.as_ref())
+                    .map_err(|error| format!("图片导出失败：{error}"))?;
                 Ok(json!({"ok":true}))
             } else {
                 let mut runtime = s.runtime.lock().unwrap();
@@ -671,7 +861,10 @@ async fn clips(
         return Err("应用正在退出".into());
     }
     if ["update-check", "update-install"].contains(&command.as_str()) {
+        #[cfg(target_os = "windows")]
         return update(&app, &shared, command == "update-install", args).await;
+        #[cfg(target_os = "macos")]
+        return Err("此安装包未启用一键更新。".into());
     }
     // 在接收请求时占位，重复点击必须立即拒绝，不能在线程池排队后再次粘贴。
     let modal = ["image-import", "image-export"].contains(&command.as_str());
@@ -787,9 +980,13 @@ fn monitor(app: tauri::AppHandle, events: std::sync::mpsc::Receiver<()>) {
         for at in &retries {
             wait = wait.min(at.saturating_duration_since(current));
         }
-        let event = events
-            .recv_timeout(wait.max(Duration::from_millis(10)))
-            .is_ok();
+        let wait = wait.max(Duration::from_millis(10));
+        let event = if event_mode {
+            events.recv_timeout(wait).is_ok()
+        } else {
+            std::thread::sleep(wait);
+            false
+        };
         if event {
             while events.try_recv().is_ok() {}
             std::thread::sleep(Duration::from_millis(40));
@@ -802,12 +999,21 @@ fn monitor(app: tauri::AppHandle, events: std::sync::mpsc::Receiver<()>) {
         let retry = retries.iter().any(|at| *at <= current);
         retries.retain(|at| *at > current);
         let mut changed = false;
+        #[cfg(target_os = "macos")]
+        let mut resumed_epoch = None;
         {
             let mut runtime = s.runtime.lock().unwrap();
             if runtime.store.resume_expired(now()) {
                 runtime.capture_epoch += 1;
                 runtime.last_signature.clear();
-                runtime.last_sequence = win32::sequence();
+                #[cfg(target_os = "windows")]
+                {
+                    runtime.last_sequence = platform::sequence();
+                }
+                #[cfg(target_os = "macos")]
+                {
+                    resumed_epoch = Some(runtime.capture_epoch);
+                }
                 runtime.dirty = true;
                 changed = true;
                 dirty_since = Some(current);
@@ -835,8 +1041,24 @@ fn monitor(app: tauri::AppHandle, events: std::sync::mpsc::Receiver<()>) {
                 }
             }
         }
+        #[cfg(target_os = "macos")]
+        if let Some(epoch) = resumed_epoch {
+            // NSPasteboard 需要主线程，释放状态锁后才能等待它返回。
+            let sequence = platform::sequence();
+            let mut runtime = s.runtime.lock().unwrap();
+            if runtime.capture_epoch == epoch && !s.busy.load(Ordering::SeqCst) {
+                runtime.last_sequence = sequence;
+            }
+        }
         if (event || retry || current >= next_poll) && !s.busy.load(Ordering::SeqCst) {
-            next_poll = current + Duration::from_millis(if event_mode { 5000 } else { 750 });
+            let poll_ms = if event_mode {
+                5000
+            } else if cfg!(target_os = "macos") {
+                250
+            } else {
+                750
+            };
+            next_poll = current + Duration::from_millis(poll_ms);
             let (settings, epoch, paused, last) = {
                 let runtime = s.runtime.lock().unwrap();
                 (
@@ -846,10 +1068,25 @@ fn monitor(app: tauri::AppHandle, events: std::sync::mpsc::Receiver<()>) {
                     runtime.last_sequence,
                 )
             };
-            let sequence = win32::sequence();
-            if !paused && (sequence != last || last == 0) {
-                let source = win32::source();
-                let reason = win32::ignored(&settings, &source);
+            #[cfg(target_os = "windows")]
+            let (sequence, may_capture) = (platform::sequence(), true);
+            #[cfg(target_os = "macos")]
+            let (sequence, may_capture) = {
+                let (sequence, denied) = platform::capture_sample();
+                let policy_changed = s
+                    .runtime
+                    .lock()
+                    .unwrap()
+                    .update_capture_permission(sequence, denied);
+                changed |= policy_changed;
+                (sequence, !denied && !policy_changed)
+            };
+            if may_capture
+                && !paused
+                && (sequence != last || (cfg!(target_os = "windows") && last == 0))
+            {
+                let source = platform::source();
+                let reason = platform::ignored(&settings, &source);
                 {
                     let mut runtime = s.runtime.lock().unwrap();
                     let blocked = reason == Some("unknown-source");
@@ -857,18 +1094,44 @@ fn monitor(app: tauri::AppHandle, events: std::sync::mpsc::Receiver<()>) {
                         runtime.capture_blocked = blocked;
                         changed = true;
                     }
+                    #[cfg(target_os = "macos")]
+                    if reason.is_some()
+                        && runtime.capture_epoch == epoch
+                        && !s.busy.load(Ordering::SeqCst)
+                    {
+                        runtime.last_sequence = sequence;
+                    }
                 }
                 if reason.is_none() {
-                    let packet = win32::read(&settings);
-                    if win32::sequence() == sequence {
+                    let packet = platform::read(&settings);
+                    #[cfg(target_os = "windows")]
+                    let capture_still_valid = platform::sequence() == sequence;
+                    #[cfg(target_os = "macos")]
+                    let capture_still_valid = {
+                        let (current, denied) = platform::capture_sample();
+                        if denied {
+                            changed |= s
+                                .runtime
+                                .lock()
+                                .unwrap()
+                                .update_capture_permission(current, true);
+                        }
+                        !denied && current == sequence
+                    };
+                    if capture_still_valid {
                         let mut runtime = s.runtime.lock().unwrap();
                         if !runtime.store.paused
                             && runtime.capture_epoch == epoch
                             && !s.busy.load(Ordering::SeqCst)
                             && !s.quitting.load(Ordering::SeqCst)
                         {
+                            #[cfg(target_os = "macos")]
+                            {
+                                // 用户拒绝访问时读取可能为空；同一版本不反复触发系统授权。
+                                runtime.last_sequence = sequence;
+                            }
                             let captured=match packet{
-                                Ok(Some(win32::Packet::Text{text,html}))=>{
+                                Ok(Some(platform::Packet::Text{text,html}))=>{
                                     let signature=media::hash(format!("{text}\0{html}").as_bytes());
                                     if runtime.last_signature==signature{runtime.last_sequence=sequence;Ok(false)}
                                     else{
@@ -878,7 +1141,7 @@ fn monitor(app: tauri::AppHandle, events: std::sync::mpsc::Receiver<()>) {
                                         Ok(added)
                                     }
                                 }
-                                Ok(Some(win32::Packet::Image(image)))=>runtime.write_image(&image).and_then(|metadata|{
+                                Ok(Some(platform::Packet::Image(image)))=>runtime.write_image(&image).and_then(|metadata|{
                                     let signature=format!("image:{}",metadata.media_id);
                                     if runtime.last_signature==signature{runtime.last_sequence=sequence;return Ok(false);}
                                     runtime.last_signature=signature;
@@ -941,10 +1204,10 @@ pub fn run() {
                         return;
                     }
                     if triggered
-                        == &Shortcut::new(Some(Modifiers::CONTROL | Modifiers::ALT), Code::KeyP)
+                        == &Shortcut::new(Some(PASTE_MODIFIER | Modifiers::ALT), Code::KeyP)
                     {
                         let s = state(app);
-                        let target = win32::foreground();
+                        let target = platform::foreground();
                         if s.quitting.load(Ordering::SeqCst)
                             || s.queue_busy.swap(true, Ordering::SeqCst)
                         {
@@ -975,35 +1238,56 @@ pub fn run() {
                 .build(),
         )
         .setup(move |app| {
+            #[cfg(target_os = "windows")]
             if app.config().plugins.0.contains_key("updater") {
                 app.handle()
                     .plugin(tauri_plugin_updater::Builder::new().build())?;
             }
+            #[cfg(target_os = "windows")]
             let directory = if smoke && std::env::var_os("CLIPSHELF_DATA_DIR").is_none() {
                 std::env::temp_dir().join(format!("clipshelf-smoke-{}", std::process::id()))
             } else {
                 crate::data_dir()
             };
-            let import = std::env::args()
+            #[cfg(target_os = "macos")]
+            let directory = match std::env::var_os("CLIPSHELF_DATA_DIR") {
+                Some(path) => PathBuf::from(path),
+                None if smoke => {
+                    std::env::temp_dir().join(format!("clipshelf-smoke-{}", std::process::id()))
+                }
+                None => app.path().app_data_dir()?,
+            };
+            #[cfg(target_os = "windows")]
+            let legacy = std::env::args()
                 .collect::<Vec<_>>()
                 .windows(2)
                 .find(|pair| pair[0] == "--import-legacy")
-                .map(|pair| PathBuf::from(&pair[1]));
-            let legacy = import.or_else(|| {
-                if std::env::var_os("CLIPSHELF_DATA_DIR").is_none() {
-                    std::env::var_os("APPDATA").map(|base| PathBuf::from(base).join("ClipShelf"))
-                } else {
-                    None
-                }
-            });
+                .map(|pair| PathBuf::from(&pair[1]))
+                .or_else(|| {
+                    if std::env::var_os("CLIPSHELF_DATA_DIR").is_none() {
+                        std::env::var_os("APPDATA")
+                            .map(|base| PathBuf::from(base).join("ClipShelf"))
+                    } else {
+                        None
+                    }
+                });
+            #[cfg(target_os = "macos")]
+            let legacy: Option<PathBuf> = None;
             let mut runtime = Runtime::load(directory.clone(), legacy.as_deref())
                 .map_err(std::io::Error::other)?;
+            #[cfg(target_os = "windows")]
             if !smoke {
-                runtime.store.settings.open_at_login = win32::startup_read();
+                runtime.store.settings.open_at_login = platform::startup_read();
+            }
+            #[cfg(target_os = "macos")]
+            {
+                // 后台挂载后只采集新的复制动作，避免启动时读出已有系统剪贴板。
+                (runtime.last_sequence, runtime.capture_permission_denied) =
+                    platform::capture_sample();
             }
             let desired = runtime.store.settings.shortcut.clone();
             app.manage(Arc::new(AppState::new(runtime, smoke)));
-            let mut window_builder =
+            let window_builder =
                 WebviewWindowBuilder::new(app, "shelf", WebviewUrl::App("index.html".into()))
                     .title("ClipShelf")
                     .visible(false)
@@ -1011,20 +1295,25 @@ pub fn run() {
                     .resizable(false)
                     .decorations(false)
                     .shadow(false)
-                    .transparent(true)
                     .always_on_top(true)
-                    .skip_taskbar(true)
-                    .data_directory(directory.join("webview2"))
                     .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
                     .on_navigation(|url| {
                         url.scheme() == "tauri" || url.host_str() == Some("tauri.localhost")
                     });
             // 远程调试仅在隔离 smoke 模式启用，普通启动不开放调试端口。
-            if smoke {
-                window_builder = window_builder.additional_browser_args(
-                    "--remote-debugging-port=9225 --remote-debugging-address=127.0.0.1",
-                );
-            }
+            #[cfg(target_os = "windows")]
+            let window_builder = {
+                let mut builder = window_builder
+                    .transparent(true)
+                    .skip_taskbar(true)
+                    .data_directory(directory.join("webview2"));
+                if smoke {
+                    builder = builder.additional_browser_args(
+                        "--remote-debugging-port=9225 --remote-debugging-address=127.0.0.1",
+                    );
+                }
+                builder
+            };
             let window = window_builder.build()?;
             let dark = window.theme().ok() == Some(tauri::Theme::Dark);
             let s = state(app.handle());
@@ -1092,13 +1381,18 @@ pub fn run() {
                 let stack = app
                     .global_shortcut()
                     .register(Shortcut::new(
-                        Some(Modifiers::CONTROL | Modifiers::ALT),
+                        Some(PASTE_MODIFIER | Modifiers::ALT),
                         Code::KeyP,
                     ))
                     .is_ok();
                 s.runtime.lock().unwrap().stack_shortcut = stack;
                 let (tx, rx) = std::sync::mpsc::channel();
-                s.runtime.lock().unwrap().events = win32::listen(tx);
+                #[cfg(target_os = "windows")]
+                {
+                    s.runtime.lock().unwrap().events = platform::listen(tx);
+                }
+                #[cfg(target_os = "macos")]
+                let _ = tx;
                 let handle = app.handle().clone();
                 std::thread::spawn(move || monitor(handle, rx));
             }
@@ -1144,7 +1438,14 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![clips]);
-    match builder.build(tauri::generate_context!()) {
+    let built = builder.build(tauri::generate_context!());
+    #[cfg(target_os = "macos")]
+    let built = built.map(|mut app| {
+        // Tao 在调用 setup 前已应用启动策略，必须在事件循环启动前设为菜单栏应用。
+        app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+        app
+    });
+    match built {
         Ok(app) => app.run(|app, event| {
             if let RunEvent::ExitRequested { api, .. } = event {
                 let s = state(app);
@@ -1164,9 +1465,25 @@ pub fn run() {
                     }
                     let mut runtime = s.runtime.lock().unwrap();
                     if let Err(error) = runtime.save() {
-                        win32::error_dialog(&format!(
-                            "历史暂未保存，已保留上次成功保存的历史。{error}"
-                        ));
+                        let message = format!("历史暂未保存，已保留上次成功保存的历史。{error}");
+                        #[cfg(target_os = "windows")]
+                        error_dialog(&message);
+                        #[cfg(target_os = "macos")]
+                        {
+                            drop(runtime);
+                            s.flushed.store(true, Ordering::SeqCst);
+                            let handle = app.clone();
+                            if app
+                                .run_on_main_thread(move || {
+                                    error_dialog(&message);
+                                    handle.exit(0);
+                                })
+                                .is_err()
+                            {
+                                app.exit(0);
+                            }
+                            return;
+                        }
                     } else {
                         runtime.undo = None;
                         runtime.collect();
@@ -1177,6 +1494,6 @@ pub fn run() {
                 });
             }
         }),
-        Err(error) => win32::error_dialog(&format!("ClipShelf 启动失败，原文件未覆盖。{error}")),
+        Err(error) => error_dialog(&format!("ClipShelf 启动失败，原文件未覆盖。{error}")),
     }
 }

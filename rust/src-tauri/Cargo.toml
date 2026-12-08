@@ -1,7 +1,7 @@
 [package]
 name = "clipshelf"
 version = "0.6.0"
-description = "Local-first Windows clipboard shelf (Rust/Tauri rewrite of ClipShelf)"
+description = "Local-first clipboard shelf"
 edition = "2021"
 rust-version = "1.90"
 license = "MIT"
@@ -29,7 +29,19 @@ base64 = "0.23"
 sha2 = "0.10"
 aes-gcm = "0.10"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
 tauri-plugin-updater = { version = "2.14.1", default-features = false, features = ["rustls-tls"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+dispatch2 = "0.3.1"
+libc = "0.2"
+objc2 = "0.6.5"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "libc", "NSAlert", "NSApplication", "NSBitmapImageRep", "NSEvent", "NSImageRep", "NSOpenPanel", "NSPanel", "NSPasteboard", "NSPasteboardItem", "NSResponder", "NSRunningApplication", "NSSavePanel", "NSWindow", "NSWorkspace", "objc2-core-graphics"] }
+objc2-core-graphics = { version = "0.3.2", default-features = false, features = ["std", "libc", "CGEvent", "CGEventSource", "CGEventTypes", "CGRemoteOperation"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "block2", "NSArray", "NSData", "NSDictionary", "NSString", "NSURL", "NSValue"] }
+security-framework = "3.7"
+zeroize = "1"
 
 [profile.release]
 opt-level = "s"
