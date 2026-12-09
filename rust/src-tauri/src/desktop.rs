@@ -321,7 +321,7 @@ fn fit(app: &tauri::AppHandle, _target: isize, height: Option<f64>) {
     let s = state(app);
     let runtime = s.runtime.lock().unwrap();
     let desired = height.unwrap_or(if runtime.store.settings.compact {
-        302.0
+        crate::settings::COMPACT_HEIGHT
     } else {
         f64::from(runtime.store.settings.height)
     });
@@ -355,17 +355,25 @@ fn fit(app: &tauri::AppHandle, _target: isize, height: Option<f64>) {
             monitor.scale_factor(),
         )
     };
-    let side_inset = (8.0 * scale).round() as i32;
-    let bottom_inset = (4.0 * scale).round() as i32;
+    let (side, bottom) = if cfg!(target_os = "macos") {
+        (16.0, 12.0)
+    } else {
+        (8.0, 4.0)
+    };
+    let side_inset = (side * scale).round() as i32;
+    let bottom_inset = (bottom * scale).round() as i32;
+    let panel_width = (width - 2 * side_inset).max(1);
+    #[cfg(target_os = "macos")]
+    let panel_width = panel_width.min((1080.0 * scale).round() as i32);
     let panel_height = (desired * scale)
         .round()
         .min(f64::from(height - side_inset - bottom_inset))
         .max(1.0) as u32;
     let position = tauri::PhysicalPosition::new(
-        x + side_inset,
+        x + (width - panel_width) / 2,
         y + height - panel_height as i32 - bottom_inset,
     );
-    let size = tauri::PhysicalSize::new((width - 2 * side_inset) as u32, panel_height);
+    let size = tauri::PhysicalSize::new(panel_width as u32, panel_height);
     #[cfg(target_os = "windows")]
     let (same_scale, desired_size, desired_position) = (true, size, position);
     #[cfg(target_os = "macos")]
@@ -828,7 +836,7 @@ fn dispatch(app: &tauri::AppHandle, command: &str, args: &Value) -> Result<Value
                 .and_then(Value::as_f64)
                 .filter(|n| n.is_finite())
                 .ok_or("高度无效")?
-                .clamp(290.0, 640.0);
+                .clamp(crate::settings::MIN_HEIGHT, crate::settings::MAX_HEIGHT);
             fit(app, s.target.load(Ordering::SeqCst), Some(height));
             if args.get("finish").and_then(Value::as_bool) == Some(true) {
                 let window = shelf(app).ok_or("面板不存在")?;
@@ -837,7 +845,7 @@ fn dispatch(app: &tauri::AppHandle, command: &str, args: &Value) -> Result<Value
                 let mut runtime = s.runtime.lock().unwrap();
                 let before = runtime.store.settings.clone();
                 runtime.store.settings.height = height.round() as u32;
-                runtime.store.settings.compact = height < 345.0;
+                runtime.store.settings.compact = height < crate::settings::COMPACT_THRESHOLD;
                 if let Err(error) = runtime.save() {
                     runtime.store.settings = before;
                     return Err(error);
@@ -1294,7 +1302,7 @@ pub fn run() {
                     .inner_size(1400.0, 390.0)
                     .resizable(false)
                     .decorations(false)
-                    .shadow(false)
+                    .shadow(cfg!(target_os = "macos"))
                     .always_on_top(true)
                     .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
                     .on_navigation(|url| {
@@ -1314,6 +1322,15 @@ pub fn run() {
                 }
                 builder
             };
+            #[cfg(target_os = "macos")]
+            let window_builder = window_builder.transparent(true).effects(
+                tauri::utils::config::WindowEffectsConfig {
+                    effects: vec![tauri::utils::WindowEffect::Popover],
+                    state: Some(tauri::utils::WindowEffectState::Active),
+                    radius: Some(22.0),
+                    ..Default::default()
+                },
+            );
             let window = window_builder.build()?;
             let dark = window.theme().ok() == Some(tauri::Theme::Dark);
             let s = state(app.handle());

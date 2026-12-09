@@ -12,9 +12,6 @@
 #shell{opacity:0}
 .card-title.card-title-auto{max-height:none;overflow:visible}
 .card-title:not(.card-title-auto){display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;max-height:none}
-html.macos{font-family:system-ui,sans-serif}
-.macos body{background:var(--panel)}
-.macos #shell{border-radius:0}
 
 .shelf-toolbar {
   display:flex;
@@ -153,4 +150,364 @@ dialog::backdrop { -webkit-backdrop-filter:blur(5px); }
 }
 @media (max-height:330px) {
   .card.text .card-content, .card.code .card-content { mask-image:none; }
+}
+
+#pin-shelf, #shelf-more { display:none; }
+.macos #pin-shelf, .macos #shelf-more { display:inline-flex; }
+.macos #stack-add, .macos #compact, .macos #import-image, .macos #hide, .macos #clear, .macos #filters-toggle, .macos #new-item, .macos #settings { display:none; }
+
+/* macOS shared shelf layout */
+html.macos {
+  font-family:-apple-system,BlinkMacSystemFont,"Helvetica Neue","PingFang SC",sans-serif;
+  --accent:#4b6fa0; --primary:#426b9d; --primary-hover:#345782;
+  --mac-code:#dce2f0; --mac-keyword:#d497e6; --mac-string:#98d8a0;
+  --shelf-inset:20px; --card-width:242px; --gap:14px; --hero-extra:0px;
+}
+html.macos body { background:transparent; }
+html.macos #shell {
+  position:relative; border-radius:22px;
+  border:1px solid rgba(255,255,255,.76);
+  background:linear-gradient(155deg,rgba(248,246,251,.74),rgba(222,220,235,.68));
+  box-shadow:inset 0 1px 1px rgba(255,255,255,.85),inset 0 -1px 0 rgba(255,255,255,.45);
+}
+.macos #resize-handle { height:8px; min-height:8px; }
+.macos #resize-handle span { width:34px; height:2px; opacity:.16; }
+.macos .shelf-toolbar {
+  display:flex; align-items:center; gap:12px;
+  padding:4px var(--shelf-inset) 10px; min-height:0;
+  border-bottom:1px solid var(--line);
+}
+.macos .toolbar-search { flex:0 1 260px; gap:8px; min-width:0; }
+.macos .toolbar-search .app-mark {
+  display:flex; width:auto; height:28px; padding:0 4px; margin:0;
+  gap:7px; flex-shrink:0; color:var(--fg);
+  font-size:14px; font-weight:650; letter-spacing:-.025em;
+}
+.macos .search-wrap {
+  flex:1; width:auto; min-width:120px; height:31px; padding:0 12px;
+  border-radius:999px; background:var(--control); border:1px solid var(--line);
+}
+.macos .search-wrap kbd { display:none; }
+.macos #search { font-size:12px; }
+.macos .toolbar-collections { flex:1; min-width:0; }
+.macos .toolbar-actions { flex:none; border:0; padding:0; gap:4px; }
+.macos .toolbar-actions .icon-button {
+  width:29px; height:29px; border-radius:999px;
+  border:1px solid transparent; color:var(--muted);
+}
+.macos .toolbar-actions .icon-button:hover { border-color:var(--line); background:var(--hover); }
+.macos #pin-shelf.active { color:var(--accent); background:var(--control); border-color:var(--line); }
+.macos #shelf-more { position:relative; }
+.macos #shelf-more[aria-expanded=true] { background:var(--control); border-color:var(--line); }
+.macos #shelf-more.has-filters::after {
+  content:""; position:absolute; top:5px; right:5px;
+  width:6px; height:6px; border-radius:50%; background:var(--accent);
+}
+.macos #tabs { background:none; border:0; box-shadow:none; padding:0; gap:3px; }
+.macos #tabs button {
+  height:28px; padding:0 11px; border-radius:999px;
+  font-size:12px; font-weight:500; color:var(--muted); gap:5px;
+}
+.macos #tabs button svg { width:13px; height:13px; opacity:.85; }
+.macos #add-group { width:26px; height:26px; border-radius:999px; }
+.macos #section-title { display:none; }
+.macos main { padding-inline:calc(var(--shelf-inset) - 6px); }
+.macos #cards { padding-top:11px; padding-bottom:11px; }
+.macos .timeline-kind { display:none; flex:none; color:var(--muted); }
+.macos .text-body-wrap, .macos .code-body-wrap { display:contents; }
+.macos .card-kind-badge {
+  display:inline-flex; align-items:center; justify-content:center;
+  margin-right:auto; color:var(--muted); opacity:.8;
+}
+.macos .card-kind-text {
+  font-family:-apple-system,BlinkMacSystemFont,"Helvetica Neue",sans-serif;
+  font-size:12px; font-weight:600; letter-spacing:-.02em;
+}
+.macos .card-head .pin-mark { display:flex; }
+.macos .card .quick-number {
+  border:0; font-size:10px; opacity:.55; background:var(--control);
+}
+.macos #stack-bar { background:var(--control); }
+.macos kbd { font-family:-apple-system,BlinkMacSystemFont,sans-serif; }
+.macos #context-menu { border-radius:10px; }
+.macos footer {
+  height:auto; min-height:34px; padding-block:4px;
+  border-top:1px solid var(--line); font-size:10.5px; gap:4px 12px;
+}
+.macos footer .collection-line { padding:0; height:auto; min-height:22px; gap:4px; flex:none; }
+.macos footer .collection-count { flex:none; }
+.macos footer .shelf-shortcuts {
+  flex:1; margin-left:0; display:flex; align-items:center; gap:12px;
+}
+.macos footer .shelf-shortcuts > span { display:inline-flex; align-items:center; gap:4px; }
+.macos footer .shortcut-right { margin-left:auto; }
+.macos footer kbd {
+  background:var(--control); border:1px solid var(--line);
+  border-radius:5px; padding:2px 6px; font-size:10px; font-weight:500;
+}
+.macos #recording i { opacity:.85; }
+
+/* Design 01: Light Mode - Floating Gallery */
+html.macos:not(.dark) {
+  --panel:#eae8f0; --paper:#f7f5fa; --fg:#222328; --muted:#63656f;
+  --line:rgba(48,46,64,.11); --control:rgba(255,255,255,.58); --hover:rgba(255,255,255,.72);
+}
+html.macos:not(.dark) #tabs button.active {
+  color:var(--fg); background:rgba(255,255,255,.88); font-weight:600;
+  box-shadow:0 1px 3px rgba(24,26,38,.09);
+}
+html.macos:not(.dark) .search-wrap {
+  background:rgba(255,255,255,.62); border-color:rgba(255,255,255,.72);
+  box-shadow:inset 0 1px 2px rgba(24,28,42,.04);
+}
+html.macos:not(.dark) .card .card-surface {
+  border-radius:14px;
+  background:rgba(255,255,255,.78);
+  border:1px solid rgba(255,255,255,.72);
+  box-shadow:0 2px 10px rgba(28,32,48,.06);
+  transition:background .16s,border-color .16s,box-shadow .16s,transform .18s cubic-bezier(.2,.8,.2,1);
+}
+html.macos:not(.dark) .card:hover .card-surface {
+  transform:translateY(-1px);
+  background:rgba(255,255,255,.9);
+  box-shadow:0 6px 16px rgba(28,32,48,.1);
+}
+html.macos:not(.dark) .card.selected .card-surface {
+  outline:none;
+  background:rgba(255,255,255,.94);
+  border:1.5px solid #fff;
+  box-shadow:0 0 0 1.5px rgba(38,44,62,.48),0 8px 22px rgba(24,28,44,.18);
+}
+html.macos:not(.dark) .card.multi-selected .card-surface {
+  outline:2px solid var(--accent); outline-offset:1px;
+}
+html.macos:not(.dark) .card .card-head {
+  height:0; min-height:0; padding:0; overflow:visible; position:relative;
+}
+html.macos:not(.dark) .card .card-head > time,
+html.macos:not(.dark) .card .card-head > svg,
+html.macos:not(.dark) .card .card-head .card-kind-label { display:none; }
+html.macos:not(.dark) .card .card-head .pin-mark {
+  position:absolute; top:10px; right:11px; z-index:3;
+  padding:3px; border-radius:6px;
+  background:rgba(255,255,255,.78); box-shadow:0 1px 4px rgba(0,0,0,.12);
+}
+html.macos:not(.dark) .card.code .card-head .pin-mark,
+html.macos:not(.dark) .card.color .card-head .pin-mark {
+  background:rgba(28,31,40,.74);
+}
+html.macos:not(.dark) .card .card-content { padding:14px 16px 4px; }
+html.macos:not(.dark) .card.text .card-content {
+  color:#22242a; font-family:"New York",Georgia,"Songti SC","Noto Serif SC",serif;
+  font-size:14.5px; line-height:1.52;
+}
+html.macos:not(.dark) .card-title { font-size:15.5px; font-weight:700; margin-bottom:5px; }
+html.macos:not(.dark) .card.link .card-content {
+  flex-direction:row; align-items:center; justify-content:flex-start;
+  gap:11px; padding:14px 16px 4px;
+}
+html.macos:not(.dark) .link-art {
+  flex:none; width:32px; height:32px; min-height:0;
+  border-radius:8px; background:rgba(36,40,56,.08);
+}
+html.macos:not(.dark) .link-art::before,
+html.macos:not(.dark) .link-art::after { display:none; }
+html.macos:not(.dark) .link-art svg { width:16px; height:16px; color:#2b2e38; }
+html.macos:not(.dark) .link-caption { flex:1; min-width:0; padding:0; background:none; font-family:inherit; }
+html.macos:not(.dark) .link-caption strong { font-size:13.5px; font-weight:650; color:#1f2128; }
+html.macos:not(.dark) .link-caption small {
+  margin-top:4px; font-size:11.5px; color:var(--muted); line-height:1.4;
+  white-space:normal; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2;
+}
+html.macos:not(.dark) .card.image .card-surface { background:#1e212a; }
+html.macos:not(.dark) .card.image .card-content {
+  position:absolute; inset:0; padding:0; background:transparent;
+}
+html.macos:not(.dark) .card.image .image-thumbnail {
+  width:100%; height:100%; object-fit:cover; border-radius:13px; background:transparent;
+}
+html.macos:not(.dark) .card.image .card-foot {
+  position:relative; z-index:2; margin-top:auto;
+  height:34px; min-height:34px; padding-top:8px;
+  background:linear-gradient(transparent,rgba(16,18,24,.64)); color:#fff;
+}
+html.macos:not(.dark) .card.image .card-kind-badge { color:rgba(255,255,255,.94); opacity:1; }
+html.macos:not(.dark) .card.image .card-actions button { color:#fff; }
+html.macos:not(.dark) .card.code .card-surface {
+  background:#252830; border-color:rgba(255,255,255,.14);
+}
+html.macos:not(.dark) .card.code:hover .card-surface { background:#2b2f38; }
+html.macos:not(.dark) .card.code.selected .card-surface {
+  background:#252830; border:1.5px solid #fff;
+  box-shadow:0 0 0 1.5px rgba(38,44,62,.48),0 8px 22px rgba(24,28,44,.24);
+}
+html.macos:not(.dark) .card.code .card-content {
+  padding:15px 16px 4px; color:#e3e7f0;
+  font:12px/1.55 "SF Mono",Menlo,monospace; overflow-wrap:break-word;
+}
+html.macos:not(.dark) .card.code .syntax-keyword { color:#d497e6; }
+html.macos:not(.dark) .card.code .syntax-string { color:#98d8a0; }
+html.macos:not(.dark) .card.code .syntax-comment { color:#7c8698; }
+html.macos:not(.dark) .card.code .card-kind-badge { color:rgba(227,231,240,.75); }
+html.macos:not(.dark) .card.code .card-actions button { color:#e3e7f0; }
+html.macos:not(.dark) .card.color .card-content {
+  margin:12px 14px 4px; padding:0; border-radius:10px;
+  background:var(--clip-color); color:var(--swatch-ink);
+  font:600 20px/1.25 -apple-system,sans-serif;
+}
+html.macos:not(.dark) .card .card-foot {
+  height:28px; min-height:28px; padding:0 14px 4px; color:var(--muted);
+}
+html.macos:not(.dark) .card .card-label { display:none; }
+
+/* Design 02: Dark Mode - Quiet Timeline */
+html.macos.dark {
+  --panel:#1c202a; --paper:#2a2e3a; --fg:#f1f3f8; --muted:#9aa1b2;
+  --line:rgba(255,255,255,.1); --control:rgba(255,255,255,.08); --hover:rgba(255,255,255,.12);
+  --accent:#9dc0f5; --primary:#5579ad; --primary-hover:#6488bd;
+  --card-width:196px; --gap:0px; --hero-extra:148px;
+}
+html.macos.dark #shell {
+  border-color:rgba(255,255,255,.16);
+  background:linear-gradient(160deg,rgba(28,32,42,.86),rgba(20,23,32,.82));
+  box-shadow:inset 0 1px 1px rgba(255,255,255,.14),inset 0 -1px 0 rgba(255,255,255,.05);
+}
+html.macos.dark #tabs button.active {
+  color:#f5f7fc; background:rgba(255,255,255,.14); font-weight:600;
+}
+html.macos.dark .search-wrap {
+  background:rgba(255,255,255,.08); border-color:rgba(255,255,255,.09);
+}
+html.macos.dark .card .card-surface {
+  background:transparent; border:1px solid transparent;
+  border-radius:0; box-shadow:none;
+  transition:background .16s,border-color .16s,box-shadow .16s;
+}
+html.macos.dark .card:not(.selected) .card-surface::after {
+  content:""; position:absolute; top:14%; bottom:14%; right:0;
+  width:1px; background:rgba(255,255,255,.08); pointer-events:none;
+}
+html.macos.dark .card:hover .card-surface {
+  transform:none; background:rgba(255,255,255,.04);
+}
+html.macos.dark .card.selected { padding-inline:6px; }
+html.macos.dark .card.selected .card-surface {
+  outline:none; border-radius:15px;
+  border:1px solid rgba(212,222,255,.55);
+  background:linear-gradient(145deg,rgba(64,70,86,.52),rgba(36,40,52,.64));
+  box-shadow:0 0 0 1px rgba(170,185,235,.18),0 8px 26px rgba(0,0,0,.36),inset 0 1px 0 rgba(255,255,255,.16);
+}
+html.macos.dark .card.selected:hover .card-surface {
+  background:linear-gradient(145deg,rgba(72,78,96,.58),rgba(42,46,60,.7));
+}
+html.macos.dark .card.multi-selected .card-surface {
+  outline:1px solid var(--accent); outline-offset:-1px;
+  border-radius:10px; background:rgba(255,255,255,.06);
+}
+html.macos.dark .card .card-head {
+  height:28px; min-height:28px; padding:5px 14px 0;
+  color:#9ca4b5; font-size:11px; font-weight:400; background:transparent;
+}
+html.macos.dark .card .card-head > svg,
+html.macos.dark .card .card-head .card-kind-label { display:none; }
+html.macos.dark .card .card-head time {
+  order:-1; margin-left:0; margin-right:auto;
+  font-size:11px; opacity:.92; font-variant-numeric:tabular-nums;
+}
+html.macos.dark .card .card-head .pin-mark { margin-left:auto; }
+html.macos.dark .card .card-content { padding:4px 14px; }
+html.macos.dark .timeline-kind { display:inline-flex; align-items:center; justify-content:center; margin-top:2px; opacity:.82; }
+html.macos.dark .timeline-kind-text { font-size:13px; font-weight:600; line-height:1.2; }
+html.macos.dark .text-body-wrap,
+html.macos.dark .code-body-wrap { display:block; flex:1; min-width:0; }
+html.macos.dark .card.text .card-content {
+  display:flex; align-items:flex-start; gap:8px;
+  color:#d8dce6; font-size:13px; line-height:1.45;
+  font-family:-apple-system,BlinkMacSystemFont,"Helvetica Neue","PingFang SC",sans-serif;
+}
+html.macos.dark .card-title { font-size:14px; font-weight:600; margin-bottom:4px; color:#f1f3f8; }
+html.macos.dark .card.selected .card-title { font-size:17px; margin-bottom:6px; }
+html.macos.dark .card.selected.text .card-content { font-size:14.5px; line-height:1.5; color:#f1f3f8; }
+html.macos.dark .card.link .card-content {
+  flex-direction:row; align-items:flex-start; justify-content:flex-start; gap:8px;
+}
+html.macos.dark .link-art {
+  flex:none; width:18px; height:20px; min-height:0; background:none; margin-top:1px;
+}
+html.macos.dark .link-art::before,
+html.macos.dark .link-art::after { display:none; }
+html.macos.dark .link-art svg { width:14px; height:14px; color:var(--muted); }
+html.macos.dark .link-caption { flex:1; min-width:0; padding:0; background:none; font-family:inherit; }
+html.macos.dark .link-caption strong { font-size:13px; font-weight:600; color:var(--fg); }
+html.macos.dark .link-caption small { font-size:11px; color:var(--muted); margin-top:3px; }
+html.macos.dark .card.image .card-content { padding:6px 14px 4px; background:transparent; align-items:flex-start; }
+html.macos.dark .card.image .image-thumbnail {
+  width:100%; height:76px; object-fit:cover; border-radius:8px; background:var(--control);
+}
+html.macos.dark .card.selected.image .card-content { position:absolute; inset:0; padding:0; }
+html.macos.dark .card.selected.image .image-thumbnail {
+  width:100%; height:100%; object-fit:cover; border-radius:14px;
+}
+html.macos.dark .card.selected.image .card-head,
+html.macos.dark .card.selected.image .card-foot {
+  position:relative; z-index:2; color:rgba(255,255,255,.95); text-shadow:0 1px 4px rgba(0,0,0,.75);
+}
+html.macos.dark .card.selected.image .card-head {
+  height:34px; padding-top:8px; background:linear-gradient(rgba(0,0,0,.58),transparent);
+}
+html.macos.dark .card.selected.image .card-foot {
+  margin-top:auto; background:linear-gradient(transparent,rgba(0,0,0,.58));
+}
+html.macos.dark .card.code .card-surface { background:transparent; }
+html.macos.dark .card.code .card-content {
+  display:flex; align-items:flex-start; gap:8px;
+  color:#d6d9f2; font:11.5px/1.5 "SF Mono",Menlo,monospace; overflow-wrap:break-word;
+}
+html.macos.dark .card.code .syntax-keyword { color:#9fb2ff; }
+html.macos.dark .card.code .syntax-string { color:#98d8a0; }
+html.macos.dark .card.code .syntax-comment { color:#7a8398; }
+html.macos.dark .card.color .card-content {
+  margin:4px 14px; padding:0; border-radius:9px;
+  background:var(--clip-color); color:var(--swatch-ink);
+  font:600 18px/1.25 -apple-system,sans-serif;
+}
+html.macos.dark .card .card-foot {
+  height:24px; min-height:24px; padding:0 14px;
+  justify-content:flex-end; color:var(--muted);
+}
+html.macos.dark .card .card-kind-badge,
+html.macos.dark .card .card-label { display:none; }
+html.macos.dark .card.selected .card-actions { display:flex; }
+
+/* macOS responsive and compact adjustments */
+html.macos.compact { --card-width:190px; --gap:10px; --hero-extra:0px; }
+html.macos.dark.compact { --card-width:168px; --gap:0px; --hero-extra:110px; }
+html.macos.compact .card .card-content { padding-block:8px 2px; }
+html.macos.dark.compact .card.image .image-thumbnail { height:56px; }
+@media(min-width:861px) {
+  .macos .shelf-toolbar {
+    display:grid;
+    grid-template-columns:auto minmax(0,1fr) minmax(200px,265px) minmax(68px,1fr);
+    align-items:center; gap:12px;
+  }
+  .macos .toolbar-search { display:contents; }
+  .macos .toolbar-search .app-mark { grid-column:1; grid-row:1; }
+  .macos .toolbar-collections { grid-column:2; grid-row:1; }
+  .macos .search-wrap { grid-column:3; grid-row:1; width:100%; }
+  .macos .toolbar-actions { grid-column:4; grid-row:1; justify-self:end; }
+}
+@media(max-width:860px) {
+  html.macos, html.macos.dark, html.macos.dark.compact { --shelf-inset:14px; --hero-extra:0px; }
+  .macos .shelf-toolbar { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:4px 8px; padding-block:4px 7px; }
+  .macos .toolbar-search { grid-area:1 / 1; flex:none; }
+  .macos .toolbar-actions { grid-area:1 / 2; }
+  .macos .toolbar-collections { grid-area:2 / 1 / 3 / -1; }
+  .macos .toolbar-search .app-mark { display:none; }
+}
+@media(max-height:330px) {
+  .macos #cards { padding-block:7px; }
+  html.macos:not(.dark) .card .card-content { padding-top:10px; }
+  html.macos:not(.dark) .card.text .card-content { font-size:13.5px; line-height:1.45; }
+  html.macos.dark .card .card-head { height:24px; min-height:24px; padding-top:3px; }
+  html.macos.dark .card.image .image-thumbnail { height:58px; }
 }

@@ -16,7 +16,14 @@ const typeLabels = { text: '文本', code: '代码', link: '链接', color: '颜
 const sourceNames = { chrome: 'Chrome', msedge: 'Microsoft Edge', firefox: 'Firefox', Code: 'Visual Studio Code', notepad: '记事本', WindowsTerminal: 'Windows Terminal', WINWORD: 'Word', EXCEL: 'Excel', POWERPNT: 'PowerPoint', electron: 'ClipShelf' };
 const sourceName = value => sourceNames[value] || value || '本机';
 const reduced = () => state.settings.reduceMotion || matchMedia('(prefers-reduced-motion: reduce)').matches;
-const dimensions = () => { const style = getComputedStyle(document.documentElement); const width = parseFloat(style.getPropertyValue('--card-width')) || 250; return { width, stride: width + (parseFloat(style.getPropertyValue('--gap')) || 20), paper: style.getPropertyValue('--paper').trim() }; };
+function macTime(time) {
+  const date = new Date(time), now = new Date();
+  if (date.toDateString() === now.toDateString()) {
+    return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
+  }
+  return relativeTime(time);
+}
+const dimensions = () => { const style = getComputedStyle(document.documentElement); const width = parseFloat(style.getPropertyValue('--card-width')) || 250; const rawGap = parseFloat(style.getPropertyValue('--gap')); const gap = Number.isFinite(rawGap) ? rawGap : 20; const stride = width + gap, active = visible.findIndex(x => x.id === primary), extra = isMac() && active >= 0 ? parseFloat(style.getPropertyValue('--hero-extra')) || 0 : 0; return { width, stride, extra, offset: index => index * stride + (index > active ? extra : 0), itemWidth: index => width + (index === active ? extra : 0), paper: style.getPropertyValue('--paper').trim() }; };
 function colorSwatch(value, paper) {
   const channels = color => (color.length === 4 ? [...color.slice(1)].map(digit => digit + digit) : color.slice(1).match(/../g)).map(hex => parseInt(hex, 16));
   const [red, green, blue, alpha = 255] = channels(value);
@@ -65,6 +72,15 @@ function showMenu(trigger, x, y) {
   menu.style.top = Math.max(8, Math.min(y, innerHeight - menu.offsetHeight - 8)) + 'px';
   menu.querySelector('[role=menuitem]')?.focus({ preventScroll: true });
 }
+function menuItem(glyph, label, action, key = '', danger = false) {
+  const button = node('button', danger ? 'danger' : '');
+  button.setAttribute('role', 'menuitem');
+  button.tabIndex = -1;
+  button.append(icon(glyph, 14), document.createTextNode(label));
+  if (key) button.append(node('small', '', shortcutLabel(key)));
+  button.onclick = () => { closeMenus(); action(); };
+  return button;
+}
 function closeDialogs() { document.querySelectorAll('dialog[open]').forEach(d => d.close()); }
 function animateShelf(open) {
   animation?.cancel();
@@ -74,10 +90,10 @@ function animateShelf(open) {
   animation = shell.animate(open ? [{ opacity: 0, transform: 'translateY(28px)' }, { opacity: 1, transform: 'translateY(0)' }] : [{ opacity: 1, transform: 'translateY(0)' }, { opacity: 0, transform: 'translateY(24px)' }], { duration: open ? 235 : 125, easing: open ? 'cubic-bezier(.16,1,.3,1)' : 'cubic-bezier(.4,0,1,1)', fill: 'forwards' });
 }
 function refreshTabs() {
-  const key = JSON.stringify([tab, state.groups]); if (key === tabsKey) return; tabsKey = key;
+  const key = JSON.stringify([tab, isMac(), state.groups]); if (key === tabsKey) return; tabsKey = key;
   const host = $('#tabs'), focused = host.contains(document.activeElement);
   host.replaceChildren();
-  [{ id: 'all', name: '剪贴板', icon: 'history' }, { id: 'star', name: '收藏', icon: 'star' }, ...state.groups].forEach(group => {
+  [{ id: 'all', name: isMac() ? '历史' : '剪贴板', icon: 'history' }, { id: 'star', name: '收藏', icon: 'star' }, ...state.groups].forEach(group => {
     const b = node('button', group.id === tab ? 'active' : ''); b.dataset.tab = group.id; b.setAttribute('role', 'tab'); b.setAttribute('aria-selected', String(group.id === tab)); b.tabIndex = group.id === tab ? 0 : -1;
     if (group.icon) b.append(icon(group.icon, 14)); else { const dot = node('span', 'dot'); dot.style.setProperty('--pin-color', group.color); b.append(dot); }
     b.append(node('span', 'tab-label', group.name)); b.onclick = () => switchTab(group.id);
@@ -86,7 +102,7 @@ function refreshTabs() {
       b.draggable = true; b.ondragstart = event => { event.stopPropagation(); event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('application/x-clipshelf-group', group.id); };
       b.ondragover = event => { if (event.dataTransfer.types.includes('application/x-clipshelf') || event.dataTransfer.types.includes('application/x-clipshelf-group')) { event.preventDefault(); event.dataTransfer.dropEffect = event.dataTransfer.types.includes('application/x-clipshelf-group') ? 'move' : 'copy'; b.classList.add('drag-over'); } };
       b.ondragleave = () => b.classList.remove('drag-over');
-      b.ondrop = async event => { event.preventDefault(); b.classList.remove('drag-over'); try { const movingGroup = event.dataTransfer.getData('application/x-clipshelf-group'); if (movingGroup) { await mutate('group-move', movingGroup, {beforeId:group.id,after:event.clientX>b.getBoundingClientRect().x+b.offsetWidth/2}); return; } const ids = JSON.parse(event.dataTransfer.getData('application/x-clipshelf')); const r = await mutate('group-set', ids, group.id); if (r.ok) notice('已加入「' + group.name + '」'); } catch { notice('无法识别拖入的内容'); } };
+      b.ondrop = async event => { event.preventDefault(); b.classList.remove('drag-over'); try { const movingGroup = event.dataTransfer.getData('application/x-clipshelf-group'); if (movingGroup) { await mutate('group-move', movingGroup, {beforeId:group.id,after:host.getAttribute('aria-orientation') === 'vertical' ? event.clientY > b.getBoundingClientRect().y + b.offsetHeight / 2 : event.clientX > b.getBoundingClientRect().x + b.offsetWidth / 2}); return; } const ids = JSON.parse(event.dataTransfer.getData('application/x-clipshelf')); const r = await mutate('group-set', ids, group.id); if (r.ok) notice('已加入「' + group.name + '」'); } catch { notice('无法识别拖入的内容'); } };
     }
     host.append(b);
   });
@@ -99,6 +115,23 @@ function render() {
   const settings = state.settings;
   if (isMac() && !document.documentElement.classList.contains('macos')) {
     document.documentElement.classList.add('macos');
+    $('#about').replaceChildren(icon('layers', 17), node('span', '', 'ClipShelf'));
+    $('#search').placeholder = '搜索剪贴板...';
+    const shortcuts = $('.shelf-shortcuts');
+    shortcuts.replaceChildren();
+    for (const [keys, label, cls] of [
+      [['←', '→'], '浏览'],
+      [['↵'], '粘贴'],
+      [['⌘ D'], '收藏'],
+      [['Space'], '预览', 'shortcut-extra'],
+      [['⌘ 1–9'], '快速粘贴', 'shortcut-right'],
+    ]) {
+      const span = node('span', cls || '');
+      for (const k of keys) span.append(node('kbd', '', k));
+      span.append(document.createTextNode(' ' + label));
+      shortcuts.append(span);
+    }
+    $('.shelf-shortcuts').before($('.collection-line'));
     for (const hint of document.querySelectorAll('[data-shortcut]')) {
       if (hint.title) hint.title = hint.title.replace(/Ctrl\+\S+$/, shortcutLabel);
       else hint.textContent = shortcutLabel(hint.textContent);
@@ -107,7 +140,7 @@ function render() {
     $('#update-action').hidden = true;
   }
   document.documentElement.classList.toggle('dark', settings.theme === 'dark' || settings.theme === 'system' && state.status.dark);
-  document.documentElement.classList.toggle('compact', settings.compact || window.innerHeight < 345);
+  document.documentElement.classList.toggle('compact', settings.compact || window.innerHeight < (isMac() ? 280 : 345));
   document.documentElement.classList.toggle('reduced-motion', !!settings.reduceMotion);
   refreshTabs();
   const sources = [...new Set(state.items.map(x => x.source).filter(Boolean))].sort(); const key = sources.join('\n');
@@ -142,9 +175,14 @@ function render() {
   recording.title = tip;
   recording.replaceChildren(node('i'), document.createTextNode(label));
   $('#clear-search').hidden = !$('#search').value; $('#compact').classList.toggle('active', !!settings.compact);
+  const pinned = !settings.hideOnBlur;
+  $('#pin-shelf').classList.toggle('active', pinned);
+  $('#pin-shelf').setAttribute('aria-pressed', String(pinned));
+  $('#pin-shelf').title = pinned ? '已固定（点击取消固定）' : '固定面板（点击其他窗口不收起）';
   $('#activation-key').textContent = shortcutLabel(settings.shortcut || 'Ctrl+Shift+V').replaceAll('+', ' ');
   const filtered = searching || $('#kind-filter').value !== 'all' || Number($('#days-filter').value) || $('#source-filter').value;
   $('#filters-toggle').classList.toggle('active', !!filtered || !$('#filters').hidden);
+  $('#shelf-more').classList.toggle('has-filters', !!filtered || !$('#filters').hidden);
   $('#empty').hidden = visible.length > 0; viewport.hidden = !visible.length;
   $('#empty h2').textContent = searching&&!matches ? '正在搜索…' : filtered ? '没有匹配的内容' : tab === 'all' ? '剪贴板还没有记录' : '这里还没有内容';
   $('#empty p').textContent = searching&&!matches ? '' : filtered ? '试试其他关键词或清除筛选。' : tab === 'all' ? '复制文字或图片后，内容会显示在这里。' : tab === 'star' ? '点按卡片上的星标即可收藏。' : '将卡片拖到分组，或通过卡片菜单加入。';
@@ -155,16 +193,16 @@ function render() {
   renderWindow();
 }
 function renderWindow() {
-  const { width, stride, paper } = dimensions();
-  track.style.width = Math.max(0, visible.length * stride - (stride - width)) + 'px';
-  const start = Math.max(0, Math.floor(viewport.scrollLeft / stride) - 3), end = Math.min(visible.length, Math.ceil((viewport.scrollLeft + viewport.clientWidth) / stride) + 4);
+  const { width, stride, paper, extra, offset, itemWidth } = dimensions();
+  track.style.width = Math.max(0, visible.length * stride - (stride - width) + extra) + 'px';
+  const start = Math.max(0, Math.floor((viewport.scrollLeft - extra) / stride) - 3), end = Math.min(visible.length, Math.ceil((viewport.scrollLeft + viewport.clientWidth) / stride) + 4);
   const indices = new Set(); for (let index = start; index < end; index++) indices.add(index);
   const primaryIndex = visible.findIndex(x => x.id === primary); if (primaryIndex >= 0) indices.add(primaryIndex);
   const keep = new Set();
   for (const index of indices) {
     const item = visible[index]; if (!item) continue; keep.add(item.id);
     const groupLabel = item.kind !== 'image' && item.groups.length ? item.groups.map(id => state.groups.find(g => g.id === id)?.name).filter(Boolean).join(' · ') : '';
-    const fingerprint = JSON.stringify([item.text, item.textLength, item.title, item.kind, item.mediaId, item.hasFormatting, item.starred, groupLabel, item.source, item.updated, item.kind === 'color' ? paper : '']);
+    const fingerprint = JSON.stringify([isMac(), item.text, item.textLength, item.title, item.kind, item.mediaId, item.hasFormatting, item.starred, groupLabel, item.source, item.updated, item.kind === 'color' ? paper : '']);
     let card = cards.get(item.id);
     if (!card || card.dataset.fingerprint !== fingerprint) {
       const old = card; card = createCard(item, groupLabel, paper); card.dataset.fingerprint = fingerprint; cards.set(item.id, card);
@@ -180,7 +218,7 @@ function renderWindow() {
         }
       } else { track.append(card); if (!reduced() && performance.now()-lastScroll>160 && index >= start && index < end) card.firstElementChild.animate([{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'translateY(0)' }], { duration: 200, easing: 'cubic-bezier(.2,.8,.2,1)' }); }
     }
-    card.style.transform = `translate3d(${index * stride}px,0,0)`;
+    card.style.transform = `translate3d(${offset(index)}px,0,0)`; card.style.width = extra ? itemWidth(index) + 'px' : '';
     card.classList.toggle('selected', item.id === primary); card.classList.toggle('multi-selected', selection.has(item.id) && item.id !== primary);
     card.setAttribute('aria-selected', String(selection.has(item.id))); card.tabIndex = item.id === primary ? 0 : -1;
     const badge = card.querySelector('.quick-number'); badge.textContent = index < 9 ? String(index + 1) : ''; badge.hidden = index >= 9;
@@ -191,7 +229,8 @@ function renderWindow() {
 function createCard(item, groupLabel, paper) {
   const card = node('article', 'card ' + item.kind); card.id = 'clip-' + item.id; card.dataset.id = item.id; card.setAttribute('role', 'option'); card.setAttribute('aria-label', titleFor(item) + (item.starred ? '，已收藏' : '')); card.draggable = true;
   const surface = node('div', 'card-surface'), head = node('div', 'card-head');
-  head.append(node('span', '', typeLabels[item.kind]), node('time', '', relativeTime(item.updated)));
+  if (isMac()) head.append(node('time', '', macTime(item.updated)), icon(item.kind, 13), node('span', 'card-kind-label', typeLabels[item.kind]));
+  else head.append(node('span', '', typeLabels[item.kind]), node('time', '', relativeTime(item.updated)));
   if (item.starred) { const pin = node('span', 'pin-mark'); pin.title = '已收藏'; pin.append(icon('star', 12)); head.append(pin); }
   const source = node('span', 'source-badge', sourceName(item.source).slice(0, 1).toUpperCase()); source.title = sourceName(item.source); head.append(source);
   const content = node('div', 'card-content');
@@ -201,7 +240,7 @@ function createCard(item, groupLabel, paper) {
     image.onerror = () => showError();
     window.clips.image(item.id, true).then(result => { if (result.ok) image.src = result.dataUrl; else showError(result.error); }).catch(error => showError(errorText(error)));
   } else if (item.kind === 'link') {
-    const art = node('div', 'link-art'); art.append(icon('globe', 54));
+    const art = node('div', 'link-art'); art.append(icon(isMac() ? 'link' : 'globe', isMac() ? 16 : 54));
     const caption = node('div', 'link-caption'); caption.append(node('strong', '', titleFor(item)), node('small', '', item.text.trim())); content.append(art, caption);
   } else if (item.kind === 'color') {
     const color = item.text.trim(), swatch = colorSwatch(color, paper);
@@ -209,16 +248,26 @@ function createCard(item, groupLabel, paper) {
     surface.style.setProperty('--swatch-ink', swatch.ink);
     content.textContent = color.toUpperCase();
   } else if (item.kind === 'code') {
-    const code = item.text.slice(0, 650), regex = /(\/\/[^\n]*|#[^\n]*$|"[^"\n]*"|'[^'\n]*'|\b(?:const|let|function|return|import|export|class|def|if|else|async|await|public|private|new|true|false|null)\b)/gm;
-    let cursor = 0, match; while ((match = regex.exec(code))) { content.append(document.createTextNode(code.slice(cursor, match.index))); content.append(node('span', match[0].startsWith('//') || match[0].startsWith('#') ? 'syntax-comment' : /^["']/.test(match[0]) ? 'syntax-string' : 'syntax-keyword', match[0])); cursor = regex.lastIndex; } content.append(document.createTextNode(code.slice(cursor)));
+    const code = item.text.slice(0, 650), regex = /(\/\/[^\n]*|#[^\n]*$|"[^"\n]*"|'[^'\n]*'|\b(?:func|struct|var|fn|pub|const|let|function|return|import|export|class|def|if|else|async|await|public|private|new|true|false|null)\b)/gm;
+    const codeHost = isMac() ? node('div', 'code-body-wrap') : content;
+    let cursor = 0, match; while ((match = regex.exec(code))) { codeHost.append(document.createTextNode(code.slice(cursor, match.index))); codeHost.append(node('span', match[0].startsWith('//') || match[0].startsWith('#') ? 'syntax-comment' : /^["']/.test(match[0]) ? 'syntax-string' : 'syntax-keyword', match[0])); cursor = regex.lastIndex; } codeHost.append(document.createTextNode(code.slice(cursor)));
+    if (isMac()) { const kindMark = node('span', 'timeline-kind'); kindMark.append(icon('code', 14)); content.append(kindMark, codeHost); }
   } else {
     const text = item.text.slice(0, 600), newline = text.indexOf('\n'), firstLine = newline < 0 ? '' : text.slice(0, newline);
+    const textHost = isMac() ? node('div', 'text-body-wrap') : content;
     if (item.title || firstLine.trim() && firstLine.length < 70) {
-      content.append(node('strong', item.title ? 'card-title' : 'card-title card-title-auto', item.title || firstLine.trim()), node('span', 'card-body', item.title ? text : text.slice(newline + 1).trimStart()));
+      textHost.append(node('strong', item.title ? 'card-title' : 'card-title card-title-auto', item.title || firstLine.trim()), node('span', 'card-body', item.title ? text : text.slice(newline + 1).trimStart()));
     }
-    else content.textContent = text;
+    else textHost.textContent = text;
+    if (isMac()) content.append(node('span', 'timeline-kind timeline-kind-text', 'Tt'), textHost);
   }
-  const foot = node('div', 'card-foot'); foot.append(node('span', 'card-label', item.kind === 'image' ? `${item.width} × ${item.height}` : groupLabel || sourceName(item.source)));
+  const foot = node('div', 'card-foot');
+  if (isMac()) {
+    const kindBadge = item.kind === 'text' ? node('span', 'card-kind-badge card-kind-text', 'Tt') : node('span', 'card-kind-badge');
+    if (item.kind !== 'text') kindBadge.append(icon(item.kind, 14));
+    foot.append(kindBadge);
+  }
+  foot.append(node('span', 'card-label', item.kind === 'image' ? `${item.width} × ${item.height}` : groupLabel || sourceName(item.source)));
   if (item.hasFormatting) { const formatted = node('span', 'format-badge', 'Aa'); formatted.title = '保留原始格式 · Shift+Enter 以纯文本粘贴'; foot.append(formatted); }
   const actions = node('span', 'card-actions');
   for (const [name, title, action] of [['copy', '复制', () => use([item.id], true)], ['star', item.starred ? '取消收藏' : '收藏', () => mutate('star', item.id)], ['more', '更多操作', event => contextMenu(event, item.id)]]) {
@@ -246,10 +295,10 @@ function selectItem(id, toggle = false, range = false) {
   $('#multi-count').textContent = selection.size > 1 ? '已选 ' + selection.size + ' 项' : ''; renderWindow();
 }
 function scrollToItem(id) {
-  const i = visible.findIndex(x => x.id === id), { width, stride } = dimensions(); if (i < 0) return;
+  const i = visible.findIndex(x => x.id === id), { offset, itemWidth } = dimensions(); if (i < 0) return;
   let left = viewport.scrollLeft;
-  if (i * stride < left + 4) left = Math.max(0, i * stride - 4);
-  else if (i * stride + width > left + viewport.clientWidth - 12) left = i * stride + width - viewport.clientWidth + 16;
+  if (offset(i) < left + 4) left = Math.max(0, offset(i) - 4);
+  else if (offset(i) + itemWidth(i) > left + viewport.clientWidth - 12) left = offset(i) + itemWidth(i) - viewport.clientWidth + 16;
   cancelAnimationFrame(wheelFrame); wheelFrame = 0; wheelTarget = left; viewport.scrollTo({ left, behavior: reduced() ? 'auto' : 'smooth' }); renderWindow();
 }
 async function use(ids = [...selection], copyOnly = false, plain = false) {
@@ -366,7 +415,7 @@ function contextMenu(event, id) {
   event.preventDefault(); event.stopPropagation(); if (!selection.has(id)) selectItem(id);
   const trigger = event.target.closest('button') || cards.get(id) || viewport;
   menu.replaceChildren();
-  const entry = (glyph, label, action, key = '', danger = false) => { const b = node('button', danger ? 'danger' : ''); b.setAttribute('role', 'menuitem'); b.tabIndex = -1; b.append(icon(glyph, 14), document.createTextNode(label)); if (key) b.append(node('small', '', shortcutLabel(key))); b.onclick = () => { closeMenus(); action(); }; menu.append(b); };
+  const entry = (...args) => menu.append(menuItem(...args));
   entry('paste', selection.size > 1 ? '粘贴选中内容' : '粘贴', () => use(), 'Enter'); entry('copy', '复制', () => use([...selection], true), 'Ctrl+C');
   if ([...selection].every(i => state.items.find(x => x.id === i)?.kind !== 'image')) entry('text', '粘贴为纯文本', () => use([...selection], false, true), 'Shift+Enter');
   if (selection.size === 1) { entry('eye', '快速预览', () => openPreview('view', id), 'Space'); entry('edit', '编辑内容', () => openPreview('edit', id), 'Ctrl+E'); entry('text', '重命名', () => openPreview('rename', id), 'Ctrl+R'); }
@@ -477,6 +526,27 @@ $('#pause-duration').onclick = event => {
 $('#pause').onclick = () => mutate('pause'); $('#undo').onclick = () => mutate('undo');
 $('#add-group').onclick = () => openGroup(); $('#edit-group').onclick = () => openGroup(tab); $('#new-item').onclick = () => openPreview('new'); $('#settings').onclick = openSettings;
 $('#compact').onclick = () => mutate('settings', null, { compact: !state.settings.compact });
+$('#pin-shelf').onclick = () => mutate('settings', null, { hideOnBlur: !state.settings.hideOnBlur });
+$('#shelf-more').onclick = event => {
+  const trigger = event.currentTarget;
+  if (menuTrigger === trigger && !menu.hidden) {
+    closeMenus();
+    return;
+  }
+  menu.replaceChildren(
+    menuItem('filter', '搜索筛选', () => toggleFilters()),
+    menuItem('edit', '新建文本', () => openPreview('new'), 'Ctrl+N'),
+    menuItem('image', '导入本地图片', () => $('#import-image').click(), 'Ctrl+O'),
+    menuItem('paste', '加入顺序粘贴队列', () => $('#stack-add').click(), 'Ctrl+Shift+S'),
+    menuItem('grid', state.settings.compact ? '切换为标准模式' : '切换为紧凑模式', () => $('#compact').click()),
+    menuItem('settings', '偏好设置', () => openSettings(), 'Ctrl+,'),
+    node('hr'),
+    menuItem('trash', '清理历史', () => $('#clear').click(), '', true),
+    menuItem('close', '收起面板', () => $('#hide').click(), 'Esc'),
+  );
+  const rect = trigger.getBoundingClientRect();
+  showMenu(trigger, rect.left, rect.bottom + 4);
+};
 $('#filters-toggle').onclick = toggleFilters;
 for (const selector of ['#kind-filter', '#days-filter', '#source-filter']) $(selector).onchange = () => { resetScroll(); render(); };
 $('#reset-filters').onclick = () => { $('#kind-filter').value = 'all'; $('#days-filter').value = '0'; $('#source-filter').value = ''; resetScroll(); render(); };
@@ -508,13 +578,15 @@ viewport.addEventListener('wheel', event => {
   const tick = () => { const delta = wheelTarget - viewport.scrollLeft; if (Math.abs(delta) <= 1) { viewport.scrollLeft = wheelTarget; wheelFrame = 0; return; } const before = viewport.scrollLeft; viewport.scrollLeft += delta * .24; if (viewport.scrollLeft === before) { viewport.scrollLeft = wheelTarget; wheelFrame = 0; return; } wheelFrame = requestAnimationFrame(tick); };
   if (!wheelFrame) wheelFrame = requestAnimationFrame(tick);
 }, { passive: false });
-new ResizeObserver(() => { document.documentElement.classList.toggle('compact', state.settings.compact || innerHeight < 345); renderWindow(); }).observe(viewport);
+new ResizeObserver(() => { $('#tabs').setAttribute('aria-orientation', 'horizontal'); document.documentElement.classList.toggle('compact', state.settings.compact || innerHeight < (isMac() ? 280 : 345)); renderWindow(); }).observe(viewport);
 $('#resize-handle').addEventListener('pointerdown', event => {
   const startY = event.screenY, startHeight = window.outerHeight; const handle = event.currentTarget; handle.setPointerCapture(event.pointerId);
   handle.onpointermove = move => window.clips.resize(startHeight + startY - move.screenY);
   handle.onpointerup = end => { window.clips.resize(startHeight + startY - end.screenY, true); handle.releasePointerCapture(end.pointerId); handle.onpointermove = null; handle.onpointerup = null; };
 });
-document.addEventListener('pointerdown', event => { if (!menu.contains(event.target)) closeMenus(false); });
+document.addEventListener('pointerdown', event => {
+  if (!menu.contains(event.target) && !(menuTrigger?.id === 'shelf-more' && menuTrigger.contains(event.target))) closeMenus(false);
+});
 menu.addEventListener('keydown', event => {
   event.stopPropagation();
   const key = event.key;
@@ -529,11 +601,13 @@ menu.addEventListener('keydown', event => {
 });
 $('#tabs').addEventListener('keydown', event => {
   const key = event.key;
-  if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(key)) return;
+  const vertical = event.currentTarget.getAttribute('aria-orientation') === 'vertical';
+  if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
+  if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(key) && !(vertical && ['ArrowUp', 'ArrowDown'].includes(key))) return;
   event.preventDefault();
   const tabs = [...event.currentTarget.querySelectorAll('[role=tab]')];
   const index = tabs.indexOf(document.activeElement);
-  const next = key === 'Home' ? 0 : key === 'End' ? tabs.length - 1 : (index + (key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length;
+  const next = key === 'Home' ? 0 : key === 'End' ? tabs.length - 1 : (index + (key === 'ArrowRight' || key === 'ArrowDown' ? 1 : tabs.length - 1)) % tabs.length;
   if (tabs[next]) switchTab(tabs[next].dataset.tab);
 });
 $('#group-colors').addEventListener('keydown', event => {
@@ -572,6 +646,7 @@ document.addEventListener('keydown', event => {
   if (ctrl && key === 'z' && !editing) { event.preventDefault(); mutate('undo'); return; }
   if (ctrl && key === 'a' && !editing) { event.preventDefault(); selection = new Set(visible.map(x => x.id)); render(); return; }
   if (ctrl && key === 'c' && !editing) { event.preventDefault(); use([...selection], true); return; }
+  if (isMac() && ctrl && key === 'd' && !editing && selection.size) { event.preventDefault(); if (!event.repeat) mutate('star', [...selection]); return; }
   if (ctrl && ['e', 'r'].includes(key) && primary) { event.preventDefault(); openPreview(key === 'e' ? 'edit' : 'rename'); return; }
   if (fromSearch && primary && !ctrl && !event.altKey && ['enter', 'arrowup', 'arrowdown'].includes(key)) {
     event.preventDefault(); viewport.focus({ preventScroll: true }); scrollToItem(primary); return;

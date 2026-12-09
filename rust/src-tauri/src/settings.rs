@@ -7,6 +7,11 @@ pub const SHORTCUTS: [&str; 3] = ["Ctrl+Shift+V", "Ctrl+Alt+V", "Alt+V"];
 #[cfg(target_os = "macos")]
 pub const SHORTCUTS: [&str; 3] = ["Cmd+Shift+V", "Cmd+Option+V", "Option+V"];
 
+pub const MIN_HEIGHT: f64 = if cfg!(target_os = "macos") { 240.0 } else { 290.0 };
+pub const MAX_HEIGHT: f64 = 640.0;
+pub const COMPACT_HEIGHT: f64 = if cfg!(target_os = "macos") { 256.0 } else { 302.0 };
+pub const COMPACT_THRESHOLD: f64 = if cfg!(target_os = "macos") { 280.0 } else { 345.0 };
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Settings {
@@ -33,7 +38,7 @@ impl Default for Settings {
             compact: false,
             reduce_motion: false,
             hide_on_blur: true,
-            height: 390,
+            height: if cfg!(target_os = "macos") { 300 } else { 390 },
             retention_days: 0,
             shortcut: SHORTCUTS[0].into(),
             separator: "\n".into(),
@@ -107,7 +112,7 @@ impl Settings {
                 .as_f64()
                 .filter(|height| height.is_finite())
                 .ok_or("高度无效")?;
-            next.height = height.round().clamp(290.0, 640.0) as u32;
+            next.height = height.round().clamp(MIN_HEIGHT, MAX_HEIGHT) as u32;
         }
         if let Some(value) = values.get("retentionDays") {
             let days = value
@@ -133,8 +138,10 @@ impl Settings {
                 *target = text.into();
             }
         }
-        if values.get("compact") == Some(&Value::Bool(false)) && next.height < 345 {
-            next.height = 390;
+        if values.get("compact") == Some(&Value::Bool(false))
+            && f64::from(next.height) < COMPACT_THRESHOLD
+        {
+            next.height = Self::default().height;
         }
         *self = next;
         Ok(())
@@ -174,10 +181,10 @@ mod tests {
             .configure(&json!({"ignoredApps":["com.example.fixture"]}))
             .is_err());
         settings
-            .configure(&json!({"height":302,"compact":true}))
+            .configure(&json!({"height":COMPACT_HEIGHT as u32,"compact":true}))
             .unwrap();
         settings.configure(&json!({"compact":false})).unwrap();
-        assert_eq!(settings.height, 390);
+        assert_eq!(settings.height, Settings::default().height);
         let value = serde_json::to_value(&settings).unwrap();
         assert_eq!(value.get("captureImages"), Some(&json!(true)));
         assert_eq!(value.get("retentionDays"), Some(&json!(0)));
@@ -206,9 +213,9 @@ mod tests {
             assert!(settings.configure(&value).is_err(), "{value}");
         }
         settings.configure(&json!({"height":999})).unwrap();
-        assert_eq!(settings.height, 640);
+        assert_eq!(settings.height, MAX_HEIGHT as u32);
         settings.configure(&json!({"height":1})).unwrap();
-        assert_eq!(settings.height, 290);
+        assert_eq!(settings.height, MIN_HEIGHT as u32);
         settings.configure(&json!({"height":390.5})).unwrap();
         assert_eq!(settings.height, 391);
     }

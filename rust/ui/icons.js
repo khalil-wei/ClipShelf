@@ -25,7 +25,9 @@ const iconPaths = {
   keyboard: 'M3 6h18v12H3Z M6 10h1 M10 10h1 M14 10h1 M18 10h.01 M7 14h10',
   shield: 'm12 3 8 3v6c0 5-8 9-8 9s-8-4-8-9V6Z M8 12l3 3 5-6',
   undo: 'M8 4 3 9l5 5 M3 9h11a6 6 0 0 1 0 12',
-  shelf: 'M4 4h16v16H4Z M8 8h8 M8 12h8 M8 16h5'
+  shelf: 'M4 4h16v16H4Z M8 8h8 M8 12h8 M8 16h5',
+  layers: 'M12 3 3 7.5 12 12l9-4.5Z M3 12l9 4.5 9-4.5 M3 16.5 12 21l9-4.5',
+  pin: 'M12 17v5 M9 4h6l-1 6 3 3v1H7v-1l3-3Z'
 };
 window.clipIcon = function (name, size = 18) {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
