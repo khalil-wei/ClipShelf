@@ -1325,7 +1325,11 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             let window_builder = window_builder.transparent(true).effects(
                 tauri::utils::config::WindowEffectsConfig {
-                    effects: vec![tauri::utils::WindowEffect::Popover],
+                    // macOS 26+ 使用原生透明液态玻璃；macOS 15 及以下回退到更通透的 HudWindow。
+                    effects: vec![
+                        tauri::utils::WindowEffect::LiquidGlassClear,
+                        tauri::utils::WindowEffect::HudWindow,
+                    ],
                     state: Some(tauri::utils::WindowEffectState::Active),
                     radius: Some(22.0),
                     ..Default::default()

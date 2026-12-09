@@ -123,7 +123,6 @@ function render() {
       [['←', '→'], '浏览'],
       [['↵'], '粘贴'],
       [['⌘ D'], '收藏'],
-      [['Space'], '预览', 'shortcut-extra'],
       [['⌘ 1–9'], '快速粘贴', 'shortcut-right'],
     ]) {
       const span = node('span', cls || '');
@@ -140,9 +139,10 @@ function render() {
     $('#update-action').hidden = true;
   }
   document.documentElement.classList.toggle('dark', settings.theme === 'dark' || settings.theme === 'system' && state.status.dark);
-  document.documentElement.classList.toggle('compact', settings.compact || window.innerHeight < (isMac() ? 280 : 345));
+  document.documentElement.classList.toggle('compact', settings.compact || window.innerHeight < (isMac() ? 290 : 345));
   document.documentElement.classList.toggle('reduced-motion', !!settings.reduceMotion);
   refreshTabs();
+  $('.toolbar-collections').classList.toggle('has-groups', state.groups.length > 0);
   const sources = [...new Set(state.items.map(x => x.source).filter(Boolean))].sort(); const key = sources.join('\n');
   if (sourcesKey !== key) { const selectedSource = $('#source-filter').value; sourcesKey = key; $('#source-filter').replaceChildren(new Option('全部应用', ''), ...sources.map(s => new Option(sourceName(s), s))); if (sources.includes(selectedSource)) $('#source-filter').value = selectedSource; }
   const query=$('#search').value, searching=!!query.trim(), matches=shelfSearch.matches(query,state.revision);
@@ -156,12 +156,15 @@ function render() {
   $('#count').textContent = visible.length + ' 项'; $('#multi-count').textContent = selection.size > 1 ? '已选 ' + selection.size + ' 项' : '';
   $('#remove-group').hidden = $('#edit-group').hidden = tab === 'all' || tab === 'star'; $('#undo').hidden = !state.status.canUndo;
   $('#pause').replaceChildren(icon(state.paused ? 'play' : 'pause', 12), document.createTextNode(state.paused ? '继续记录' : '暂停'));
+  $('#pause').hidden = isMac() && !state.paused;
+  $('#pause-duration').hidden = isMac();
   const recording = $('#recording');
   const permissionDenied = !state.paused && state.status.capturePermissionDenied;
   const sourceBlocked = !state.paused && state.status.captureBlocked;
   recording.classList.toggle('protected', !!(permissionDenied || sourceBlocked));
   recording.classList.toggle('paused', state.paused);
-  let label = '本地记录', tip = '';
+  recording.classList.toggle('recording-idle', isMac() && !state.paused && !permissionDenied && !sourceBlocked && !state.status.reconnecting);
+  let label = '本地记录', tip = isMac() ? '本地记录中（仅本机加密保存）' : '';
   if (state.paused) {
     label = state.pauseUntil ? '已暂停 · ' + new Date(state.pauseUntil).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + ' 恢复' : '已暂停';
   } else if (permissionDenied) {
@@ -240,7 +243,17 @@ function createCard(item, groupLabel, paper) {
     image.onerror = () => showError();
     window.clips.image(item.id, true).then(result => { if (result.ok) image.src = result.dataUrl; else showError(result.error); }).catch(error => showError(errorText(error)));
   } else if (item.kind === 'link') {
-    const art = node('div', 'link-art'); art.append(icon(isMac() ? 'link' : 'globe', isMac() ? 16 : 54));
+    const art = node('div', 'link-art');
+    if (isMac()) {
+      const host = titleFor(item), letter = host.match(/[a-z0-9\u4e00-\u9fa5]/i)?.[0]?.toUpperCase();
+      if (letter) {
+        const badge = node('span', 'link-initial', letter);
+        let hash = 0; for (const ch of host) hash = (hash * 31 + ch.charCodeAt(0)) % 360;
+        art.style.setProperty('--site-hue', String(hash));
+        art.append(badge);
+      }
+      art.append(icon('link', 14));
+    } else art.append(icon('globe', 54));
     const caption = node('div', 'link-caption'); caption.append(node('strong', '', titleFor(item)), node('small', '', item.text.trim())); content.append(art, caption);
   } else if (item.kind === 'color') {
     const color = item.text.trim(), swatch = colorSwatch(color, paper);
@@ -512,7 +525,7 @@ $('#update-action').onclick = async event => {
     if (dialog.open && !dialog.contains(document.activeElement)) button.focus();
   }
 };
-$('#pause-duration').onclick = event => {
+function openPauseDurationMenu(trigger) {
   menu.replaceChildren();
   for (const [minutes, label] of [[5, '暂停 5 分钟'], [15, '暂停 15 分钟'], [60, '暂停 1 小时'], [0, '暂停，直到手动恢复']]) {
     const button = node('button', '', label);
@@ -520,9 +533,10 @@ $('#pause-duration').onclick = event => {
     button.onclick = () => { closeMenus(); mutate('pause', null, minutes); };
     menu.append(button);
   }
-  const trigger = event.currentTarget, rect = trigger.getBoundingClientRect();
+  const rect = trigger.getBoundingClientRect();
   showMenu(trigger, rect.left, rect.bottom + 4);
-};
+}
+$('#pause-duration').onclick = event => openPauseDurationMenu(event.currentTarget);
 $('#pause').onclick = () => mutate('pause'); $('#undo').onclick = () => mutate('undo');
 $('#add-group').onclick = () => openGroup(); $('#edit-group').onclick = () => openGroup(tab); $('#new-item').onclick = () => openPreview('new'); $('#settings').onclick = openSettings;
 $('#compact').onclick = () => mutate('settings', null, { compact: !state.settings.compact });
@@ -539,6 +553,8 @@ $('#shelf-more').onclick = event => {
     menuItem('image', '导入本地图片', () => $('#import-image').click(), 'Ctrl+O'),
     menuItem('paste', '加入顺序粘贴队列', () => $('#stack-add').click(), 'Ctrl+Shift+S'),
     menuItem('grid', state.settings.compact ? '切换为标准模式' : '切换为紧凑模式', () => $('#compact').click()),
+    menuItem(state.paused ? 'play' : 'pause', state.paused ? '继续记录' : '暂停记录', () => mutate('pause'), 'Ctrl+T'),
+    ...(state.paused ? [] : [menuItem('history', '定时暂停…', () => openPauseDurationMenu(trigger))]),
     menuItem('settings', '偏好设置', () => openSettings(), 'Ctrl+,'),
     node('hr'),
     menuItem('trash', '清理历史', () => $('#clear').click(), '', true),
@@ -578,7 +594,7 @@ viewport.addEventListener('wheel', event => {
   const tick = () => { const delta = wheelTarget - viewport.scrollLeft; if (Math.abs(delta) <= 1) { viewport.scrollLeft = wheelTarget; wheelFrame = 0; return; } const before = viewport.scrollLeft; viewport.scrollLeft += delta * .24; if (viewport.scrollLeft === before) { viewport.scrollLeft = wheelTarget; wheelFrame = 0; return; } wheelFrame = requestAnimationFrame(tick); };
   if (!wheelFrame) wheelFrame = requestAnimationFrame(tick);
 }, { passive: false });
-new ResizeObserver(() => { $('#tabs').setAttribute('aria-orientation', 'horizontal'); document.documentElement.classList.toggle('compact', state.settings.compact || innerHeight < (isMac() ? 280 : 345)); renderWindow(); }).observe(viewport);
+new ResizeObserver(() => { $('#tabs').setAttribute('aria-orientation', 'horizontal'); document.documentElement.classList.toggle('compact', state.settings.compact || innerHeight < (isMac() ? 290 : 345)); renderWindow(); }).observe(viewport);
 $('#resize-handle').addEventListener('pointerdown', event => {
   const startY = event.screenY, startHeight = window.outerHeight; const handle = event.currentTarget; handle.setPointerCapture(event.pointerId);
   handle.onpointermove = move => window.clips.resize(startHeight + startY - move.screenY);
