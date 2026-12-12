@@ -1,39 +1,62 @@
-# ClipShelf
+<p align="center">
+  <img src="rust/src-tauri/icons/256x256.png" width="92" alt="">
+</p>
+<h1 align="center">ClipShelf</h1>
+<p align="center">
+  <strong>Find text and images you copied earlier. Paste them right at your cursor.</strong><br>
+  Your history stays encrypted on your device, with no cloud sync.
+</p>
 
-[简体中文](README.md) · English
+<p align="center">
+  <a href="https://github.com/khalil-wei/ClipShelf/releases/download/v0.6.0/ClipShelf_0.6.0_x64-setup.zip"><img src="docs/images/download-windows.svg" width="196" alt="Download Windows x64 ZIP"></a>
+  &nbsp;
+  <a href="https://github.com/khalil-wei/ClipShelf/releases/download/v0.6.0/ClipShelf_0.6.0_aarch64.dmg"><img src="docs/images/download-macos.svg" width="196" alt="Download macOS Apple Silicon DMG"></a>
+</p>
 
-ClipShelf is a Paste-inspired clipboard manager for Windows and macOS. Find text or images you copied earlier and paste them at the original cursor position. History stays encrypted on your device, with no cloud sync.
+<p align="center">
+  <a href="https://github.com/khalil-wei/ClipShelf/releases/tag/v0.6.0">v0.6.0</a> ·
+  <a href="https://github.com/khalil-wei/ClipShelf/releases">All releases</a> ·
+  <a href="https://github.com/khalil-wei/ClipShelf/releases/download/v0.6.0/ClipShelf_0.6.0_aarch64.dmg.sha256">macOS SHA-256</a> ·
+  <a href="README.md">简体中文</a>
+</p>
 
-## Download [v0.6.0](https://github.com/khalil-wei/ClipShelf/releases/tag/v0.6.0)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/clipshelf-macos-dark.jpg">
+  <img src="docs/images/clipshelf-macos-light.jpg" width="100%" alt="ClipShelf on macOS showing text, images, colors, code, links and their source apps">
+</picture>
 
-| Platform | Installer | Default shortcut |
-| --- | --- | --- |
-| Windows x64 with WebView2 | [Download ZIP](https://github.com/khalil-wei/ClipShelf/releases/download/v0.6.0/ClipShelf_0.6.0_x64-setup.zip) | `Ctrl+Shift+V` |
-| macOS 12.3 or later on Apple Silicon (M series) | [Download DMG](https://github.com/khalil-wei/ClipShelf/releases/download/v0.6.0/ClipShelf_0.6.0_aarch64.dmg) · [SHA-256](https://github.com/khalil-wei/ClipShelf/releases/download/v0.6.0/ClipShelf_0.6.0_aarch64.dmg.sha256) | `⌘⇧V` |
+<details>
+<summary>More screenshots · Windows history and preview, both macOS themes</summary>
 
-[View all releases](https://github.com/khalil-wei/ClipShelf/releases)
-
-## Screenshots
-
-### macOS · Light and dark modes
-
-![macOS · Light mode with text, image, color, code, and link cards](docs/images/clipshelf-macos-light.jpg)
-
-![macOS · Dark timeline with copy times and source apps](docs/images/clipshelf-macos-dark.jpg)
-
-### Windows
+**Windows**
 
 ![Windows history panel with search, groups, and clipboard cards](docs/images/clipshelf-history.png)
 
 ![Windows quick preview showing an item's full text before pasting](docs/images/clipshelf-preview.png)
 
+**macOS** · [Light](docs/images/clipshelf-macos-light.jpg) · [Dark](docs/images/clipshelf-macos-dark.jpg)
+
+</details>
+
+## Quick start
+
+Launch ClipShelf and copy text or an image. Click where you want to paste, open your history, and type to search.
+
+| Action | Windows | macOS |
+| --- | --- | --- |
+| Open history | <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>V</kbd> | <kbd>⌘</kbd> <kbd>⇧</kbd> <kbd>V</kbd> |
+| Search | <kbd>Ctrl</kbd> + <kbd>F</kbd> | <kbd>⌘</kbd> <kbd>F</kbd> |
+| Paste one of the first nine items | <kbd>Ctrl</kbd> + <kbd>1–9</kbd> | <kbd>⌘</kbd> <kbd>1–9</kbd> |
+
+Select a card with the arrow keys. Press <kbd>Space</kbd> to preview it, then press <kbd>Enter</kbd> or double-click to paste. Use <kbd>Shift</kbd> + <kbd>Enter</kbd> for plain text.
+
 ## Installation and updates
 
-### Windows
+**Windows** · x64 · WebView2
 
 Extract the ZIP and run the installer. If you are upgrading from 0.5.9 or earlier, quit ClipShelf from the system tray and install 0.6.0 or later manually once. After that, check for and install updates in **Preferences → About and Updates**.
 
-### macOS
+**macOS** · Apple Silicon · macOS 12.3+
 
 Open the DMG, drag ClipShelf into Applications, and launch it from there. To update, quit ClipShelf from the menu bar before replacing the app.
 
@@ -41,18 +64,21 @@ Open the DMG, drag ClipShelf into Applications, and launch it from there. To upd
 
 To enable automatic paste, click **开启自动粘贴…** at the bottom of the panel and allow ClipShelf in **System Settings → Privacy & Security → Accessibility**. If the switch is already on and the prompt persists, click **已授权？重启生效** to restart ClipShelf. Without permission, double-clicking a card copies the item and returns you to the original app. Press `⌘V` to paste.
 
-## Quick start
+## Organize your clipboard
 
-1. Launch ClipShelf and copy some text or an image.
-2. Focus the destination text field and press the shortcut above. Type to search or use the arrow keys to browse.
-3. Select a card and press `Space` to preview it. Press `Enter` or double-click to paste. Use `Shift+Enter` to paste as plain text.
+- **Find a clip** by content, type, time, or source app. Preview code, links, and colors.
+- **Keep favorites handy.** Edit text, rename clips, and star them or drag them into groups.
+- **Paste in sequence.** Select several clips and queue them to paste one at a time.
 
-- **Search and filter** by content, type, time, or source app. When the clipboard provides no source, ClipShelf on macOS estimates it from the foreground app. Background copies can be misattributed. Older items without a source show no app label.
-- **Preview and edit** long text, inspect images, and rename items. Code, links, and colors have dedicated previews.
-- **Save favorites** and organize frequently used items into groups.
-- **Queue items** and paste them one at a time in order.
+<details>
+<summary>Why is a source app missing or incorrect?</summary>
 
-## Run from source
+On macOS, ClipShelf uses the source declared on the clipboard when available. Otherwise it estimates the source from the foreground app, so background copies can be misattributed. Older items without source data have no app label.
+
+</details>
+
+<details>
+<summary>Run and build from source</summary>
 
 Both platforms share the [Rust/Tauri project](rust/). Install Node.js, npm, Rust, and the tools for your platform.
 
@@ -67,4 +93,12 @@ npm run dev
 
 Run `npm test` from `rust/` to run the tests or `npm run build` to build the installer. See the [macOS validation notes (Chinese)](docs/validation-macos-0.6.0.md).
 
-Report bugs on [GitHub Issues](https://github.com/khalil-wei/ClipShelf/issues) or see the [contribution guide](CONTRIBUTING.md). ClipShelf is available under the [MIT license](LICENSE).
+</details>
+
+---
+
+<p align="center">
+  <a href="https://github.com/khalil-wei/ClipShelf/issues">Report an issue</a> ·
+  <a href="CONTRIBUTING.md">Contributing</a> ·
+  <a href="LICENSE">MIT license</a>
+</p>
