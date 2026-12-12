@@ -61,8 +61,7 @@
 .collection-actions button { min-height:24px; }
 #pause-duration { min-width:22px; }
 #filters { padding-inline:var(--shelf-inset); flex-wrap:wrap; gap:6px 12px; }
-.macos #source-filter-field { display:none; }
-.macos .source-badge { display:none; }
+.macos #source-filter { max-width:160px; }
 main { padding-inline:calc(var(--shelf-inset) - 6px); }
 .card-head time { opacity:.85; }
 .card.image .card-content { mask-image:none; }
@@ -161,7 +160,7 @@ html.macos {
   font-family:-apple-system,BlinkMacSystemFont,"Helvetica Neue","PingFang SC",sans-serif;
   --accent:#4b6fa0; --primary:#426b9d; --primary-hover:#345782;
   --mac-code:#dce2f0; --mac-keyword:#d497e6; --mac-string:#98d8a0;
-  --shelf-inset:24px; --card-width:244px; --gap:16px; --hero-extra:0px;
+  --shelf-inset:24px; --card-width:244px; --gap:16px;
 }
 html.macos body { background:transparent; }
 html.macos #shell {
@@ -213,6 +212,8 @@ html.macos #shell > * { position:relative; z-index:1; }
   height:28px; padding:0 11px; border-radius:999px; border:1px solid transparent;
   font-size:12px; font-weight:500; color:var(--muted); gap:5px;
 }
+/* Keep the keyboard focus ring inside the horizontal scroll area. */
+.macos #tabs button:focus-visible { outline-offset:-2px; }
 .macos #tabs button svg { width:13px; height:13px; opacity:.85; }
 .macos #add-group { width:26px; height:26px; border-radius:999px; transition:opacity .15s,background .14s; }
 .macos .toolbar-collections:not(.has-groups) #add-group { opacity:.45; }
@@ -221,16 +222,10 @@ html.macos #shell > * { position:relative; z-index:1; }
 .macos #section-title { display:none; }
 .macos main { padding-inline:calc(var(--shelf-inset) - 6px); }
 .macos #cards { padding-top:14px; padding-bottom:14px; }
+.macos .card .card-surface { border-radius:15px; }
+.macos .card .card-actions button:focus-visible { outline-offset:-2px; }
 .macos .timeline-kind { display:none; flex:none; color:var(--muted); }
-.macos .text-body-wrap, .macos .code-body-wrap { display:contents; }
-.macos .card-kind-badge {
-  display:inline-flex; align-items:center; justify-content:center;
-  margin-right:auto; color:var(--muted); opacity:.8;
-}
-.macos .card-kind-text {
-  font-family:-apple-system,BlinkMacSystemFont,"Helvetica Neue",sans-serif;
-  font-size:12px; font-weight:600; letter-spacing:-.02em;
-}
+.macos .code-body-wrap { display:contents; }
 .macos .card-head .pin-mark { display:flex; }
 .macos .card .quick-number {
   border:0; font-size:10px; opacity:0; pointer-events:none;
@@ -251,6 +246,15 @@ html.macos #shell > * { position:relative; z-index:1; }
 }
 .macos footer .shelf-shortcuts > span { display:inline-flex; align-items:center; gap:4px; }
 .macos footer .shortcut-right { margin-left:auto; }
+.macos #manual-paste { display:flex; flex:1; align-items:center; gap:12px; font-size:11px; }
+.macos #manual-paste:not([hidden]) ~ .shelf-shortcuts { display:none; }
+.macos #restart-paste { margin-left:auto; color:var(--muted); }
+.macos #manual-paste button { padding:4px 9px; white-space:nowrap; }
+.macos #paste-settings { background:var(--control); color:var(--fg); }
+.macos #paste-settings:hover { background:var(--hover); }
+.macos #stack-copy.primary { color:white; }
+.macos #stack-next[hidden] + #stack-copy { background:var(--primary); }
+.macos #stack-next[hidden] + #stack-copy:hover { background:var(--primary-hover); }
 .macos footer kbd {
   background:var(--control); border:1px solid var(--line);
   border-radius:5px; padding:2px 6px; font-size:10px; font-weight:500;
@@ -258,6 +262,32 @@ html.macos #shell > * { position:relative; z-index:1; }
 .macos #recording i { opacity:.85; }
 .macos #recording.recording-idle { font-size:0; gap:0; }
 .macos #recording.recording-idle i { width:6px; height:6px; }
+
+/* Keep scrollbars and keyboard focus rings clear of dialog controls. */
+.macos .dialog-heading .close-dialog:focus-visible { outline-offset:0; }
+.macos dialog :is(input, select, textarea):focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
+.macos :is(#settings-heading, #about-heading):focus { outline:none; }
+.macos #about-dialog { width:300px; padding:20px; }
+.macos #about-dialog p:empty, .macos #preview-meta:empty { display:none; }
+.macos #about-version { margin:6px 0 0; font-size:13px; }
+.macos #about-dialog .dialog-actions { margin-top:12px; }
+.macos .dialog-actions button:focus-visible { outline-offset:1px; }
+.macos .settings-body {
+  margin:8px -14px 0 -4px; padding:0 14px 0 4px;
+  scroll-padding-block:8px;
+}
+.macos .setting-section { margin:0 0 16px; }
+.macos .setting-section:last-child { margin-bottom:0; }
+.macos .setting-section legend { font-size:12px; margin-bottom:2px; }
+.macos .setting-section .setting-row { padding-block:7px; border-bottom:0; }
+.macos .setting-row + .setting-row { border-top:1px solid var(--line); }
+.macos #settings-form > .dialog-actions,
+.macos #preview-form > .dialog-actions { border-top:0; margin-top:0; padding-top:10px; }
+.macos.dark dialog { --line:rgba(255,255,255,.16); }
+.macos.dark .switch:not(:checked) { background:#606a7c; }
+.macos.dark .switch:checked { background:#4089e2; }
+.macos.dark dialog .form-error { color:#ff9ca5!important; }
+.macos.dark #context-menu button.danger { color:#ff9ca5; }
 
 /* Design 01: Light Mode - Transparent Crystal Glass Gallery */
 html.macos:not(.dark) {
@@ -274,7 +304,6 @@ html.macos:not(.dark) .search-wrap {
   box-shadow:inset 0 1px 2px rgba(20,24,38,.08),inset 0 -1px 0 rgba(255,255,255,.5);
 }
 html.macos:not(.dark) .card .card-surface {
-  border-radius:15px;
   background:linear-gradient(150deg,rgba(255,255,255,.54),rgba(255,255,255,.36));
   border:1px solid rgba(255,255,255,.66);
   box-shadow:0 4px 16px rgba(18,22,36,.08),inset 0 1px 0 rgba(255,255,255,.86);
@@ -288,7 +317,7 @@ html.macos:not(.dark) .card:hover .card-surface {
 html.macos:not(.dark) .card.selected .card-surface {
   outline:none;
   background:linear-gradient(150deg,rgba(255,255,255,.76),rgba(255,255,255,.56));
-  border:1.5px solid rgba(255,255,255,.98);
+  border-color:rgba(255,255,255,.98);
   box-shadow:0 0 0 1.5px rgba(28,34,52,.38),0 10px 28px rgba(18,22,38,.2),inset 0 1px 0 #fff;
 }
 html.macos:not(.dark) .card.multi-selected .card-surface {
@@ -297,9 +326,7 @@ html.macos:not(.dark) .card.multi-selected .card-surface {
 html.macos:not(.dark) .card .card-head {
   height:0; min-height:0; padding:0; overflow:visible; position:relative;
 }
-html.macos:not(.dark) .card .card-head > time,
-html.macos:not(.dark) .card .card-head > svg,
-html.macos:not(.dark) .card .card-head .card-kind-label { display:none; }
+html.macos:not(.dark) .card .card-head > time { display:none; }
 html.macos:not(.dark) .card .card-head .pin-mark {
   position:absolute; top:10px; right:11px; z-index:3;
   padding:3px; border-radius:6px;
@@ -351,7 +378,6 @@ html.macos:not(.dark) .card.image .card-foot {
   height:34px; min-height:34px; padding-top:8px;
   background:linear-gradient(transparent,rgba(16,18,24,.64)); color:#fff;
 }
-html.macos:not(.dark) .card.image .card-kind-badge { color:rgba(255,255,255,.94); opacity:1; }
 html.macos:not(.dark) .card.image .card-actions button { color:#fff; }
 html.macos:not(.dark) .card.code .card-surface {
   background:linear-gradient(150deg,rgba(22,25,35,.74),rgba(16,19,28,.64));
@@ -363,7 +389,7 @@ html.macos:not(.dark) .card.code:hover .card-surface {
 }
 html.macos:not(.dark) .card.code.selected .card-surface {
   background:linear-gradient(150deg,rgba(22,25,35,.82),rgba(16,19,28,.74));
-  border:1.5px solid rgba(255,255,255,.95);
+  border-color:rgba(255,255,255,.95);
   box-shadow:0 0 0 1.5px rgba(28,34,52,.42),0 10px 26px rgba(16,18,28,.24),inset 0 1px 0 rgba(255,255,255,.28);
 }
 html.macos:not(.dark) .card.code .card-content {
@@ -373,7 +399,6 @@ html.macos:not(.dark) .card.code .card-content {
 html.macos:not(.dark) .card.code .syntax-keyword { color:#d497e6; }
 html.macos:not(.dark) .card.code .syntax-string { color:#98d8a0; }
 html.macos:not(.dark) .card.code .syntax-comment { color:#7c8698; }
-html.macos:not(.dark) .card.code .card-kind-badge { color:rgba(227,231,240,.75); }
 html.macos:not(.dark) .card.code .card-actions button { color:#e3e7f0; }
 html.macos:not(.dark) .card.color .card-content {
   margin:12px 14px 4px; padding:0; border-radius:10px;
@@ -381,9 +406,8 @@ html.macos:not(.dark) .card.color .card-content {
   font:600 20px/1.25 -apple-system,sans-serif;
 }
 html.macos:not(.dark) .card .card-foot {
-  height:28px; min-height:28px; padding:0 14px 4px; color:var(--muted);
+  height:28px; min-height:28px; padding:0 14px 4px; justify-content:flex-end; color:var(--muted);
 }
-html.macos:not(.dark) .card .card-label { display:none; }
 html.macos:not(.dark) footer {
   background:linear-gradient(transparent,rgba(255,255,255,.16));
 }
@@ -393,18 +417,18 @@ html.macos:not(.dark) footer kbd {
 
 /* Design 02: Dark Mode - Transparent Crystal Glass Timeline */
 html.macos.dark {
-  --panel:#1c202a; --paper:#2a2e3a; --fg:#f6f8fd; --muted:#c2c9d8;
-  --line:rgba(255,255,255,.14); --control:rgba(255,255,255,.09); --hover:rgba(255,255,255,.15);
-  --accent:#9dc0f5; --primary:#5579ad; --primary-hover:#6488bd;
-  --card-width:212px; --gap:0px; --hero-extra:148px;
+  --panel:#1c202a; --paper:#2a2e3a; --fg:#f6f8fd; --muted:#e0e6f1;
+  --line:rgba(255,255,255,.30); --control:rgba(255,255,255,.09); --hover:rgba(255,255,255,.15);
+  --accent:#9dc0f5; --primary:#44699f; --primary-hover:#5074aa;
+  --card-width:212px; --gap:12px;
 }
 html.macos.dark #shell {
   border-color:rgba(255,255,255,.22);
-  background:linear-gradient(155deg,rgba(20,24,36,.38),rgba(12,15,24,.26) 55%,rgba(22,26,38,.34));
+  background:linear-gradient(155deg,rgba(20,24,36,.76),rgba(12,15,24,.70) 55%,rgba(22,26,38,.74));
   box-shadow:inset 0 1px 0 rgba(255,255,255,.34),inset 0 -1px 0 rgba(255,255,255,.08),inset 1px 0 0 rgba(255,255,255,.12);
 }
 html.macos.dark #shell::before {
-  background:linear-gradient(125deg,rgba(255,255,255,.1) 0%,rgba(255,255,255,.02) 38%,transparent 60%);
+  background:linear-gradient(125deg,rgba(255,255,255,.05) 0%,rgba(255,255,255,.02) 38%,transparent 60%);
 }
 html.macos.dark #tabs button.active {
   color:#f6f8fd; background:rgba(255,255,255,.18); font-weight:600;
@@ -412,34 +436,33 @@ html.macos.dark #tabs button.active {
   box-shadow:inset 0 1px 0 rgba(255,255,255,.28);
 }
 html.macos.dark .search-wrap {
-  background:rgba(255,255,255,.09); border-color:rgba(255,255,255,.18);
+  background:rgba(255,255,255,.09); border-color:var(--line);
   box-shadow:inset 0 1px 0 rgba(255,255,255,.1);
 }
 html.macos.dark .card .card-surface {
   background:transparent; border:1px solid transparent;
-  border-radius:0; box-shadow:none;
+  box-shadow:none;
   transition:background .16s,border-color .16s,box-shadow .16s;
 }
-html.macos.dark .card:not(.selected) .card-surface::after {
-  content:""; position:absolute; top:14%; bottom:14%; right:0;
-  width:1px; background:rgba(255,255,255,.12); pointer-events:none;
+html.macos.dark .card:not([aria-posinset="1"])::before {
+  content:""; position:absolute; top:16%; bottom:16%; left:calc(var(--gap) / -2);
+  width:1px; background:var(--line); pointer-events:none;
 }
 html.macos.dark .card:hover .card-surface {
   transform:none; background:rgba(255,255,255,.06);
 }
-html.macos.dark .card.selected { padding-inline:6px; }
 html.macos.dark .card.selected .card-surface {
-  outline:none; border-radius:15px;
+  outline:none;
   border:1px solid rgba(235,242,255,.65);
-  background:linear-gradient(145deg,rgba(255,255,255,.18),rgba(255,255,255,.05));
+  background:linear-gradient(145deg,rgba(255,255,255,.09),rgba(255,255,255,.04));
   box-shadow:0 0 0 1px rgba(190,210,255,.2),0 12px 32px rgba(0,0,0,.32),inset 0 1px 0 rgba(255,255,255,.42);
 }
 html.macos.dark .card.selected:hover .card-surface {
-  background:linear-gradient(145deg,rgba(255,255,255,.23),rgba(255,255,255,.08));
+  background:linear-gradient(145deg,rgba(255,255,255,.11),rgba(255,255,255,.06));
 }
 html.macos.dark .card.multi-selected .card-surface {
   outline:1px solid var(--accent); outline-offset:-1px;
-  border-radius:10px; background:rgba(255,255,255,.06);
+  background:rgba(255,255,255,.06);
 }
 html.macos.dark .card .card-head,
 html.macos.dark .card .card-content,
@@ -449,26 +472,19 @@ html.macos.dark .card .card-head {
   height:28px; min-height:28px; padding:5px 14px 0;
   color:var(--muted); font-size:11px; font-weight:400; background:transparent;
 }
-html.macos.dark .card .card-head > svg,
-html.macos.dark .card .card-head .card-kind-label { display:none; }
 html.macos.dark .card .card-head time {
   order:-1; margin-left:0; margin-right:auto;
-  font-size:11px; opacity:.92; font-variant-numeric:tabular-nums;
+  font-size:11px; opacity:1; font-variant-numeric:tabular-nums;
 }
 html.macos.dark .card .card-head .pin-mark { margin-left:auto; }
 html.macos.dark .card .card-content { padding:4px 14px; }
-html.macos.dark .timeline-kind { display:inline-flex; align-items:center; justify-content:center; margin-top:2px; opacity:.82; }
-html.macos.dark .timeline-kind-text { font-size:13px; font-weight:600; line-height:1.2; }
-html.macos.dark .text-body-wrap,
+html.macos.dark .timeline-kind { display:inline-flex; align-items:center; justify-content:center; margin-top:2px; opacity:1; }
 html.macos.dark .code-body-wrap { display:block; flex:1; min-width:0; }
 html.macos.dark .card.text .card-content {
-  display:flex; align-items:flex-start; gap:8px;
-  color:#d8dce6; font-size:13px; line-height:1.45;
+  color:#f1f3f8; font-size:14px; line-height:1.45;
   font-family:-apple-system,BlinkMacSystemFont,"Helvetica Neue","PingFang SC",sans-serif;
 }
 html.macos.dark .card-title { font-size:14px; font-weight:600; margin-bottom:4px; color:#f1f3f8; }
-html.macos.dark .card.selected .card-title { font-size:17px; margin-bottom:6px; }
-html.macos.dark .card.selected.text .card-content { font-size:14.5px; line-height:1.5; color:#f1f3f8; }
 html.macos.dark .card.link .card-content {
   flex-direction:row; align-items:flex-start; justify-content:flex-start; gap:8px;
 }
@@ -486,43 +502,23 @@ html.macos.dark .card.image .card-content { padding:6px 14px 4px; background:tra
 html.macos.dark .card.image .image-thumbnail {
   width:100%; height:76px; object-fit:cover; border-radius:8px; background:var(--control);
 }
-html.macos.dark .card.selected.image .card-content { position:absolute; inset:0; padding:0; }
-html.macos.dark .card.selected.image .image-thumbnail {
-  width:100%; height:100%; object-fit:cover; border-radius:14px;
-}
-html.macos.dark .card.selected.image .card-head,
-html.macos.dark .card.selected.image .card-foot {
-  position:relative; z-index:2; color:rgba(255,255,255,.95); text-shadow:0 1px 4px rgba(0,0,0,.75);
-}
-html.macos.dark .card.selected.image .card-head {
-  height:34px; padding-top:8px; background:linear-gradient(rgba(0,0,0,.58),transparent);
-}
-html.macos.dark .card.selected.image .card-foot {
-  margin-top:auto; background:linear-gradient(transparent,rgba(0,0,0,.58));
-}
-html.macos.dark .card.code .card-surface { background:transparent; }
 html.macos.dark .card.code .card-content {
   display:flex; align-items:flex-start; gap:8px;
-  color:#d6d9f2; font:11.5px/1.55 "SF Mono",Menlo,monospace;
-  white-space:pre; mask-image:linear-gradient(90deg,#000 84%,transparent);
-}
-html.macos.dark .card.code.selected .card-content {
+  color:#edf0ff; font:12px/1.55 "SF Mono",Menlo,monospace;
   white-space:pre-wrap; overflow-wrap:break-word; mask-image:none;
 }
-html.macos.dark .card.code .syntax-keyword { color:#9fb2ff; }
-html.macos.dark .card.code .syntax-string { color:#98d8a0; }
-html.macos.dark .card.code .syntax-comment { color:#7a8398; }
+html.macos.dark .card.code .syntax-keyword { color:#c3cdff; }
+html.macos.dark .card.code .syntax-string { color:#b2ebba; }
+html.macos.dark .card.code .syntax-comment { color:#c6d2df; }
 html.macos.dark .card.color .card-content {
   margin:4px 14px; padding:0; border-radius:9px;
   background:var(--clip-color); color:var(--swatch-ink);
   font:600 18px/1.25 -apple-system,sans-serif;
 }
 html.macos.dark .card .card-foot {
-  height:24px; min-height:24px; padding:0 14px;
+  height:30px; min-height:30px; padding:0 14px 5px;
   justify-content:flex-end; color:var(--muted);
 }
-html.macos.dark .card .card-kind-badge,
-html.macos.dark .card .card-label { display:none; }
 
 @media(prefers-reduced-transparency:reduce) {
   html.macos:not(.dark) #shell { background:#eceaf2; }
@@ -532,9 +528,23 @@ html.macos.dark .card .card-label { display:none; }
   html.macos.dark .card.selected .card-surface { background:#2e3342; }
 }
 
+/* Keep the application name visible without pushing card actions out of bounds. */
+.macos .card-origin {
+  display:flex; align-items:center; gap:4px; flex:1; min-width:0; overflow:hidden;
+  font:500 12px/18px -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;
+}
+.macos .origin-name { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.macos .origin-icon { width:18px; height:18px; flex:none; object-fit:contain; }
+.macos.compact .card:is(:hover,:focus-visible,:has(.card-actions :focus-visible)) :is(.format-badge,.quick-number) { display:none; }
+html.macos:not(.dark) .card.image .card-origin { text-shadow:0 1px 3px #000; }
+html.macos:not(.dark) .card.code .card-origin { color:#e3e7f0; }
+.macos .card-foot .format-badge { margin:0; }
+.macos:not(.show-numbers) .card .quick-number { display:none; }
+.macos .card-actions { flex:none; }
+
 /* macOS responsive and compact adjustments */
-html.macos.compact { --card-width:190px; --gap:10px; --hero-extra:0px; }
-html.macos.dark.compact { --card-width:168px; --gap:0px; --hero-extra:110px; }
+html.macos.compact { --card-width:190px; --gap:10px; }
+html.macos.dark.compact { --card-width:168px; --gap:10px; }
 html.macos.compact .card .card-content { padding-block:8px 2px; }
 html.macos.dark.compact .card.image .image-thumbnail { height:56px; }
 @media(min-width:861px) {
@@ -550,7 +560,7 @@ html.macos.dark.compact .card.image .image-thumbnail { height:56px; }
   .macos .toolbar-actions { grid-column:4; grid-row:1; justify-self:end; }
 }
 @media(max-width:860px) {
-  html.macos, html.macos.dark, html.macos.dark.compact { --shelf-inset:14px; --hero-extra:0px; }
+  html.macos, html.macos.dark, html.macos.dark.compact { --shelf-inset:14px; }
   .macos .shelf-toolbar { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:4px 8px; padding-block:4px 7px; }
   .macos .toolbar-search { grid-area:1 / 1; flex:none; }
   .macos .toolbar-actions { grid-area:1 / 2; }

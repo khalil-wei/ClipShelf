@@ -34,6 +34,21 @@ impl ImageMetadata {
     }
 }
 
+#[derive(Default, Debug)]
+pub struct SourceApp {
+    pub name: String,
+    pub bundle: String,
+}
+
+impl From<&str> for SourceApp {
+    fn from(name: &str) -> Self {
+        Self {
+            name: name.into(),
+            bundle: String::new(),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Item {
     pub id: String,
@@ -41,6 +56,8 @@ pub struct Item {
     pub html: Arc<str>,
     pub title: String,
     pub source: String,
+    #[serde(rename = "sourceBundle", skip_serializing_if = "String::is_empty")]
+    pub source_bundle: String,
     pub kind: String,
     pub starred: bool,
     pub groups: Vec<String>,
@@ -48,6 +65,15 @@ pub struct Item {
     pub updated: f64,
     #[serde(flatten)]
     pub image: Option<ImageMetadata>,
+}
+
+impl Item {
+    fn update_source(&mut self, source: SourceApp) {
+        if !source.name.is_empty() {
+            self.source = prefix(&source.name, 100).into();
+            self.source_bundle = source.bundle;
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -188,6 +214,7 @@ impl ClipStore {
                     .into(),
                     title: prefix(string(value.get("title")), 100).into(),
                     source: string(value.get("source")).into(),
+                    source_bundle: prefix(string(value.get("sourceBundle")), 255).into(),
                     kind: if image.is_some() {
                         "image"
                     } else {
@@ -269,7 +296,7 @@ impl ClipStore {
         }
     }
 
-    pub fn add(&mut self, text: &str, source: &str, html: &str, now: f64) -> bool {
+    pub fn add(&mut self, text: &str, source: impl Into<SourceApp>, html: &str, now: f64) -> bool {
         if trim(text).is_empty() || crate::utf16::bytes(text) > MAX_BYTES {
             return false;
         }
@@ -286,6 +313,7 @@ impl ClipStore {
                 html: "".into(),
                 title: String::new(),
                 source: String::new(),
+                source_bundle: String::new(),
                 kind: classify(text).into(),
                 starred: false,
                 groups: Vec::new(),
@@ -301,9 +329,7 @@ impl ClipStore {
         }
         .into();
         item.updated = now;
-        if !source.is_empty() {
-            item.source = prefix(source, 100).into();
-        }
+        item.update_source(source.into());
         let id = item.id.clone();
         self.items.retain(|other| other.id != id);
         self.items.insert(0, item);
@@ -314,7 +340,7 @@ impl ClipStore {
     pub fn add_image(
         &mut self,
         metadata: ImageMetadata,
-        source: &str,
+        source: impl Into<SourceApp>,
         now: f64,
     ) -> Result<bool, &'static str> {
         if !metadata.valid() {
@@ -334,6 +360,7 @@ impl ClipStore {
                 html: "".into(),
                 title: String::new(),
                 source: String::new(),
+                source_bundle: String::new(),
                 kind: "image".into(),
                 starred: false,
                 groups: Vec::new(),
@@ -344,9 +371,7 @@ impl ClipStore {
         };
         item.image = Some(metadata);
         item.updated = now;
-        if !source.is_empty() {
-            item.source = source.into();
-        }
+        item.update_source(source.into());
         let id = item.id.clone();
         self.items.retain(|other| other.id != id);
         self.items.insert(0, item);
@@ -624,6 +649,28 @@ mod tests {
 
     fn ids(store: &ClipStore) -> Vec<String> {
         store.items.iter().map(|item| item.id.clone()).collect()
+    }
+
+    #[test]
+    fn source_and_icon_stay_together_on_reload_and_recopy() {
+        let mut store = ClipStore::default();
+        assert!(store.add("same", "", "", NOW));
+        let snapshot = json!(store);
+        assert!(snapshot["items"][0].get("sourceBundle").is_none());
+        let mut store = ClipStore::from_snapshot(&snapshot, NOW).unwrap();
+        assert!(store.items[0].source_bundle.is_empty());
+        let origin = SourceApp {
+            name: "Safari".into(),
+            bundle: "com.apple.Safari".into(),
+        };
+        assert!(store.add("same", origin, "", NOW + 1.0));
+        let mut store = ClipStore::from_snapshot(&json!(store), NOW + 2.0).unwrap();
+        assert_eq!(store.items.len(), 1);
+        assert_eq!(store.items[0].source, "Safari");
+        assert_eq!(store.items[0].source_bundle, "com.apple.Safari");
+        assert!(store.add("same", "Editor", "", NOW + 3.0));
+        assert_eq!(store.items[0].source, "Editor");
+        assert!(store.items[0].source_bundle.is_empty());
     }
 
     #[test]

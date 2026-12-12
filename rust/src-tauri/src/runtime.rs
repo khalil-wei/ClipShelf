@@ -57,6 +57,7 @@ pub struct Runtime {
     pub shortcut: String,
     pub stack_shortcut: bool,
     pub last_sequence: u32,
+    #[cfg(target_os = "windows")]
     pub last_signature: String,
     pub capture_epoch: u64,
     pub dirty: bool,
@@ -193,6 +194,7 @@ impl Runtime {
             shortcut: String::new(),
             stack_shortcut: false,
             last_sequence: 0,
+            #[cfg(target_os = "windows")]
             last_signature: String::new(),
             capture_epoch: 0,
             dirty: false,
@@ -222,6 +224,7 @@ impl Runtime {
         self.capture_permission_denied = denied;
         // 恢复权限后从下一次复制开始，跳过权限受限期间已经在剪贴板上的内容。
         self.last_sequence = sequence;
+        #[cfg(target_os = "windows")]
         self.last_signature.clear();
         true
     }
@@ -549,6 +552,9 @@ impl Runtime {
 }
 fn project(item: &Item, length: usize) -> Value {
     let mut value = json!({"id":item.id,"text":prefix(&item.text,650),"textLength":length,"hasFormatting":!item.html.is_empty(),"title":item.title,"source":item.source,"kind":item.kind,"starred":item.starred,"groups":item.groups,"created":item.created,"updated":item.updated});
+    if !item.source_bundle.is_empty() {
+        value["sourceBundle"] = json!(item.source_bundle);
+    }
     if let Some(image) = &item.image {
         value["mediaId"] = json!(image.media_id);
         value["width"] = json!(image.width);
@@ -610,7 +616,10 @@ fn restored_capture_permission_skips_the_existing_clipboard_contents() {
         false
     );
 
-    runtime.last_signature = "synthetic signature".into();
+    #[cfg(target_os = "windows")]
+    {
+        runtime.last_signature = "synthetic signature".into();
+    }
     assert!(runtime.update_capture_permission(1, true));
     assert_eq!(
         runtime.packet(true)["status"]["capturePermissionDenied"],
@@ -622,6 +631,7 @@ fn restored_capture_permission_skips_the_existing_clipboard_contents() {
         runtime.packet(true)["status"]["capturePermissionDenied"],
         false
     );
+    #[cfg(target_os = "windows")]
     assert!(runtime.last_signature.is_empty());
     assert!(!runtime.update_capture_permission(4, false));
     assert_eq!(runtime.last_sequence, 3);

@@ -14,7 +14,7 @@ const cards = new Map(), viewport = $('#cards'), track = $('#cards-track'), menu
 let menuTrigger;
 const typeLabels = { text: '文本', code: '代码', link: '链接', color: '颜色', image: '图片' };
 const sourceNames = { chrome: 'Chrome', msedge: 'Microsoft Edge', firefox: 'Firefox', Code: 'Visual Studio Code', notepad: '记事本', WindowsTerminal: 'Windows Terminal', WINWORD: 'Word', EXCEL: 'Excel', POWERPNT: 'PowerPoint', electron: 'ClipShelf' };
-const sourceName = value => sourceNames[value] || value || '本机';
+const sourceName = value => isMac() ? (value || '') : (sourceNames[value] || value || '本机');
 const reduced = () => state.settings.reduceMotion || matchMedia('(prefers-reduced-motion: reduce)').matches;
 function macTime(time) {
   const date = new Date(time), now = new Date();
@@ -23,7 +23,13 @@ function macTime(time) {
   }
   return relativeTime(time);
 }
-const dimensions = () => { const style = getComputedStyle(document.documentElement); const width = parseFloat(style.getPropertyValue('--card-width')) || 250; const rawGap = parseFloat(style.getPropertyValue('--gap')); const gap = Number.isFinite(rawGap) ? rawGap : 20; const stride = width + gap, active = visible.findIndex(x => x.id === primary), extra = isMac() && active >= 0 ? parseFloat(style.getPropertyValue('--hero-extra')) || 0 : 0; return { width, stride, extra, offset: index => index * stride + (index > active ? extra : 0), itemWidth: index => width + (index === active ? extra : 0), paper: style.getPropertyValue('--paper').trim() }; };
+const dimensions = () => {
+  const style = getComputedStyle(document.documentElement);
+  const width = parseFloat(style.getPropertyValue('--card-width')) || 250;
+  const rawGap = parseFloat(style.getPropertyValue('--gap'));
+  const gap = Number.isFinite(rawGap) ? rawGap : 20;
+  return { width, stride: width + gap, paper: style.getPropertyValue('--paper').trim() };
+};
 function colorSwatch(value, paper) {
   const channels = color => (color.length === 4 ? [...color.slice(1)].map(digit => digit + digit) : color.slice(1).match(/../g)).map(hex => parseInt(hex, 16));
   const [red, green, blue, alpha = 255] = channels(value);
@@ -106,7 +112,9 @@ function refreshTabs() {
     }
     host.append(b);
   });
-  if (focused) host.querySelector('[aria-selected=true]')?.focus();
+  const active = host.querySelector('[aria-selected=true]');
+  if (focused) active?.focus();
+  if (isMac()) active?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 }
 function switchTab(next) { tab = next; primary = null; anchor = null; selection.clear(); resetScroll(); render(); }
 function resetScroll() { cancelAnimationFrame(wheelFrame); wheelFrame = 0; viewport.scrollLeft = 0; wheelTarget = 0; }
@@ -116,7 +124,11 @@ function render() {
   if (isMac() && !document.documentElement.classList.contains('macos')) {
     document.documentElement.classList.add('macos');
     $('#about').replaceChildren(icon('layers', 17), node('span', '', 'ClipShelf'));
-    $('#search').placeholder = '搜索剪贴板...';
+    $('#search').placeholder = '搜索';
+    $('#item-title').placeholder = '片段名称';
+    $('#group-name').placeholder = '例如：工作、灵感';
+    $('#about-heading').tabIndex = -1;
+    $('#about-heading').autofocus = true;
     const shortcuts = $('.shelf-shortcuts');
     shortcuts.replaceChildren();
     for (const [keys, label, cls] of [
@@ -135,7 +147,7 @@ function render() {
       if (hint.title) hint.title = hint.title.replace(/Ctrl\+\S+$/, shortcutLabel);
       else hint.textContent = shortcutLabel(hint.textContent);
     }
-    $('#about-settings').textContent = '关于 ClipShelf';
+    $('#about-settings').textContent = '关于';
     $('#update-action').hidden = true;
   }
   document.documentElement.classList.toggle('dark', settings.theme === 'dark' || settings.theme === 'system' && state.status.dark);
@@ -144,6 +156,7 @@ function render() {
   refreshTabs();
   $('.toolbar-collections').classList.toggle('has-groups', state.groups.length > 0);
   const sources = [...new Set(state.items.map(x => x.source).filter(Boolean))].sort(); const key = sources.join('\n');
+  if (isMac()) $('#source-filter-field').hidden = !sources.length;
   if (sourcesKey !== key) { const selectedSource = $('#source-filter').value; sourcesKey = key; $('#source-filter').replaceChildren(new Option('全部应用', ''), ...sources.map(s => new Option(sourceName(s), s))); if (sources.includes(selectedSource)) $('#source-filter').value = selectedSource; }
   const query=$('#search').value, searching=!!query.trim(), matches=shelfSearch.matches(query,state.revision);
   visible = queryItems(searching ? matches ? state.items.filter(item=>matches.has(item.id)) : [] : state.items, { tab, kind: $('#kind-filter').value, days: Number($('#days-filter').value), source: $('#source-filter').value, order: state.groups.find(g => g.id === tab)?.order || [] });
@@ -187,25 +200,27 @@ function render() {
   $('#filters-toggle').classList.toggle('active', !!filtered || !$('#filters').hidden);
   $('#shelf-more').classList.toggle('has-filters', !!filtered || !$('#filters').hidden);
   $('#empty').hidden = visible.length > 0; viewport.hidden = !visible.length;
-  $('#empty h2').textContent = searching&&!matches ? '正在搜索…' : filtered ? '没有匹配的内容' : tab === 'all' ? '剪贴板还没有记录' : '这里还没有内容';
-  $('#empty p').textContent = searching&&!matches ? '' : filtered ? '试试其他关键词或清除筛选。' : tab === 'all' ? '复制文字或图片后，内容会显示在这里。' : tab === 'star' ? '点按卡片上的星标即可收藏。' : '将卡片拖到分组，或通过卡片菜单加入。';
-  const emptyShortcuts = $('#empty-shortcuts');
-  if (emptyShortcuts) emptyShortcuts.hidden = !!filtered || tab !== 'all';
+  if (!visible.length) {
+    const empty = window.ClipModel.emptyState({ tab, filtered, pending: searching && !matches, paused: state.paused, status: state.status, settings });
+    $('#empty h2').textContent = empty.heading;
+    $('#empty p').textContent = empty.detail;
+    $('#empty-shortcuts').hidden = !empty.showShortcuts;
+  }
   if (state.status.error && state.status.error !== previousError) notice(state.status.error); previousError = state.status.error;
   const queue = state.stack || []; $('#stack-bar').hidden = !queue.length; $('#stack-count').textContent = '顺序粘贴 · ' + queue.length + ' 项'; $('#stack-next-title').textContent = queue[0]?.title || ''; $('#stack-next').title = state.status.stackShortcut ? `${shortcutLabel('Ctrl+Alt+P')}：在目标窗口粘贴下一项` : '快捷键未注册，可从面板操作';
   renderWindow();
 }
 function renderWindow() {
-  const { width, stride, paper, extra, offset, itemWidth } = dimensions();
-  track.style.width = Math.max(0, visible.length * stride - (stride - width) + extra) + 'px';
-  const start = Math.max(0, Math.floor((viewport.scrollLeft - extra) / stride) - 3), end = Math.min(visible.length, Math.ceil((viewport.scrollLeft + viewport.clientWidth) / stride) + 4);
+  const { width, stride, paper } = dimensions();
+  track.style.width = Math.max(0, visible.length * stride - (stride - width)) + 'px';
+  const start = Math.max(0, Math.floor(viewport.scrollLeft / stride) - 3), end = Math.min(visible.length, Math.ceil((viewport.scrollLeft + viewport.clientWidth) / stride) + 4);
   const indices = new Set(); for (let index = start; index < end; index++) indices.add(index);
   const primaryIndex = visible.findIndex(x => x.id === primary); if (primaryIndex >= 0) indices.add(primaryIndex);
   const keep = new Set();
   for (const index of indices) {
     const item = visible[index]; if (!item) continue; keep.add(item.id);
     const groupLabel = item.kind !== 'image' && item.groups.length ? item.groups.map(id => state.groups.find(g => g.id === id)?.name).filter(Boolean).join(' · ') : '';
-    const fingerprint = JSON.stringify([isMac(), item.text, item.textLength, item.title, item.kind, item.mediaId, item.hasFormatting, item.starred, groupLabel, item.source, item.updated, item.kind === 'color' ? paper : '']);
+    const fingerprint = JSON.stringify([isMac(), item.text, item.textLength, item.title, item.kind, item.mediaId, item.hasFormatting, item.starred, groupLabel, item.source, item.sourceBundle, item.updated, item.kind === 'color' ? paper : '']);
     let card = cards.get(item.id);
     if (!card || card.dataset.fingerprint !== fingerprint) {
       const old = card; card = createCard(item, groupLabel, paper); card.dataset.fingerprint = fingerprint; cards.set(item.id, card);
@@ -221,7 +236,9 @@ function renderWindow() {
         }
       } else { track.append(card); if (!reduced() && performance.now()-lastScroll>160 && index >= start && index < end) card.firstElementChild.animate([{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'translateY(0)' }], { duration: 200, easing: 'cubic-bezier(.2,.8,.2,1)' }); }
     }
-    card.style.transform = `translate3d(${offset(index)}px,0,0)`; card.style.width = extra ? itemWidth(index) + 'px' : '';
+    card.setAttribute('aria-posinset', index + 1);
+    card.setAttribute('aria-setsize', visible.length);
+    card.style.transform = `translate3d(${index * stride}px,0,0)`;
     card.classList.toggle('selected', item.id === primary); card.classList.toggle('multi-selected', selection.has(item.id) && item.id !== primary);
     card.setAttribute('aria-selected', String(selection.has(item.id))); card.tabIndex = item.id === primary ? 0 : -1;
     const badge = card.querySelector('.quick-number'); badge.textContent = index < 9 ? String(index + 1) : ''; badge.hidden = index >= 9;
@@ -229,13 +246,39 @@ function renderWindow() {
   for (const [id, card] of cards) if (!keep.has(id)) { card.remove(); cards.delete(id); }
   if (primary && cards.has(primary)) viewport.setAttribute('aria-activedescendant', 'clip-' + primary); else viewport.removeAttribute('aria-activedescendant');
 }
+const sourceIcons = new Map();
+const originLabel = item => item.source ? '来自 ' + item.source : '';
+function cardOrigin(item) {
+  const origin = node('span', 'card-origin');
+  const label = node('span', 'origin-name', originLabel(item));
+  origin.append(label);
+  origin.title = originLabel(item) + '（根据剪贴板或复制时的前台应用识别）';
+  const bundle = item.sourceBundle;
+  if (!bundle) return origin;
+  // 同一应用的可见卡片共用一次图标请求，名称无需等待图标。
+  if (!sourceIcons.has(bundle)) {
+    if (sourceIcons.size >= 64) sourceIcons.delete(sourceIcons.keys().next().value);
+    sourceIcons.set(bundle, window.clips.sourceIcon(item.id, bundle).catch(() => null));
+  }
+  sourceIcons.get(bundle).then(url => {
+    if (!url || !origin.isConnected) return;
+    const image = node('img', 'origin-icon');
+    image.alt = ''; image.draggable = false;
+    image.onload = () => { label.textContent = item.source; origin.prepend(image); };
+    image.src = url;
+  });
+  return origin;
+}
 function createCard(item, groupLabel, paper) {
-  const card = node('article', 'card ' + item.kind); card.id = 'clip-' + item.id; card.dataset.id = item.id; card.setAttribute('role', 'option'); card.setAttribute('aria-label', titleFor(item) + (item.starred ? '，已收藏' : '')); card.draggable = true;
+  const card = node('article', 'card ' + item.kind); card.id = 'clip-' + item.id; card.dataset.id = item.id; card.setAttribute('role', 'option'); card.setAttribute('aria-label', titleFor(item) + (isMac() && item.source ? '，' + originLabel(item) : '') + (item.starred ? '，已收藏' : '')); card.draggable = true;
   const surface = node('div', 'card-surface'), head = node('div', 'card-head');
-  if (isMac()) head.append(node('time', '', macTime(item.updated)), icon(item.kind, 13), node('span', 'card-kind-label', typeLabels[item.kind]));
+  if (isMac()) head.append(node('time', '', macTime(item.updated)));
   else head.append(node('span', '', typeLabels[item.kind]), node('time', '', relativeTime(item.updated)));
   if (item.starred) { const pin = node('span', 'pin-mark'); pin.title = '已收藏'; pin.append(icon('star', 12)); head.append(pin); }
-  const source = node('span', 'source-badge', sourceName(item.source).slice(0, 1).toUpperCase()); source.title = sourceName(item.source); head.append(source);
+  if (!isMac()) {
+    const source = node('span', 'source-badge', sourceName(item.source).slice(0, 1).toUpperCase());
+    source.title = sourceName(item.source); head.append(source);
+  }
   const content = node('div', 'card-content');
   if (item.kind === 'image') {
     const image = node('img', 'image-thumbnail'); image.alt = titleFor(item); image.decoding = 'async'; content.append(image);
@@ -267,20 +310,17 @@ function createCard(item, groupLabel, paper) {
     if (isMac()) { const kindMark = node('span', 'timeline-kind'); kindMark.append(icon('code', 14)); content.append(kindMark, codeHost); }
   } else {
     const text = item.text.slice(0, 600), newline = text.indexOf('\n'), firstLine = newline < 0 ? '' : text.slice(0, newline);
-    const textHost = isMac() ? node('div', 'text-body-wrap') : content;
     if (item.title || firstLine.trim() && firstLine.length < 70) {
-      textHost.append(node('strong', item.title ? 'card-title' : 'card-title card-title-auto', item.title || firstLine.trim()), node('span', 'card-body', item.title ? text : text.slice(newline + 1).trimStart()));
+      content.append(node('strong', item.title ? 'card-title' : 'card-title card-title-auto', item.title || firstLine.trim()), node('span', 'card-body', item.title ? text : text.slice(newline + 1).trimStart()));
     }
-    else textHost.textContent = text;
-    if (isMac()) content.append(node('span', 'timeline-kind timeline-kind-text', 'Tt'), textHost);
+    else content.textContent = text;
   }
   const foot = node('div', 'card-foot');
   if (isMac()) {
-    const kindBadge = item.kind === 'text' ? node('span', 'card-kind-badge card-kind-text', 'Tt') : node('span', 'card-kind-badge');
-    if (item.kind !== 'text') kindBadge.append(icon(item.kind, 14));
-    foot.append(kindBadge);
+    if (item.source) foot.append(cardOrigin(item));
+  } else {
+    foot.append(node('span', 'card-label', item.kind === 'image' ? `${item.width} × ${item.height}` : groupLabel || sourceName(item.source)));
   }
-  foot.append(node('span', 'card-label', item.kind === 'image' ? `${item.width} × ${item.height}` : groupLabel || sourceName(item.source)));
   if (item.hasFormatting) { const formatted = node('span', 'format-badge', 'Aa'); formatted.title = '保留原始格式 · Shift+Enter 以纯文本粘贴'; foot.append(formatted); }
   const actions = node('span', 'card-actions');
   for (const [name, title, action] of [['copy', '复制', () => use([item.id], true)], ['star', item.starred ? '取消收藏' : '收藏', () => mutate('star', item.id)], ['more', '更多操作', event => contextMenu(event, item.id)]]) {
@@ -308,10 +348,13 @@ function selectItem(id, toggle = false, range = false) {
   $('#multi-count').textContent = selection.size > 1 ? '已选 ' + selection.size + ' 项' : ''; renderWindow();
 }
 function scrollToItem(id) {
-  const i = visible.findIndex(x => x.id === id), { offset, itemWidth } = dimensions(); if (i < 0) return;
+  const i = visible.findIndex(x => x.id === id);
+  if (i < 0) return;
+  const { width, stride } = dimensions();
+  const start = i * stride, end = start + width;
   let left = viewport.scrollLeft;
-  if (offset(i) < left + 4) left = Math.max(0, offset(i) - 4);
-  else if (offset(i) + itemWidth(i) > left + viewport.clientWidth - 12) left = offset(i) + itemWidth(i) - viewport.clientWidth + 16;
+  if (start < left + 4) left = Math.max(0, start - 4);
+  else if (end > left + viewport.clientWidth - 12) left = end - viewport.clientWidth + 16;
   cancelAnimationFrame(wheelFrame); wheelFrame = 0; wheelTarget = left; viewport.scrollTo({ left, behavior: reduced() ? 'auto' : 'smooth' }); renderWindow();
 }
 async function use(ids = [...selection], copyOnly = false, plain = false) {
@@ -372,7 +415,13 @@ function openPreview(mode = 'view', id = primary) {
     }).catch(error => showError(errorText(error)));
   }
   $('#preview-save').hidden = readOnly; $('#preview-edit').hidden = !readOnly; $('#preview-copy').hidden = $('#preview-paste').hidden = !readOnly;
-  $('#preview-meta').textContent = item ? `${sourceName(item.source)} · ${relativeTime(item.updated)} · ` + (item.kind === 'image' ? `${item.width} × ${item.height} · ${Math.ceil(item.bytes / 1024)} KiB` : `${(item.textLength??item.text.length).toLocaleString()} 字符` + (item.hasFormatting ? ' · 保留原始格式' : '')) : '保存后会出现在剪贴板历史中';
+  $('#preview-meta').textContent = item ? [
+    isMac() ? originLabel(item) : sourceName(item.source),
+    relativeTime(item.updated),
+    item.kind === 'image'
+      ? `${item.width} × ${item.height} · ${Math.ceil(item.bytes / 1024)} KiB`
+      : `${(item.textLength ?? item.text.length).toLocaleString()} 字符` + (item.hasFormatting ? ' · 保留原始格式' : ''),
+  ].filter(Boolean).join(' · ') : isMac() ? '' : '保存后会出现在剪贴板历史中';
   if (!$('#preview-dialog').open) $('#preview-dialog').showModal();
   if (mode === 'rename' || mode === 'new' || item?.kind === 'image') $('#item-title').focus(); else $('#item-text').focus();
 }
@@ -417,7 +466,7 @@ imageHost.onpointermove=event=>{if(!imagePan)return;imageHost.scrollLeft=imagePa
 imageHost.onpointerup=imageHost.onpointercancel=()=>{imagePan=null;imageHost.classList.remove('panning');};
 function openGroup(id = null) {
   const group = state.groups.find(g => g.id === id); groupEdit = group?.id || null; groupColor = group?.color || palette[state.groups.length % palette.length];
-  $('#group-heading').textContent = group ? '编辑收藏分组' : '新建收藏分组'; $('#group-name').value = group?.name || ''; $('#group-error').textContent = ''; renderColors(); $('#group-dialog').showModal(); $('#group-name').focus();
+  $('#group-heading').textContent = group ? '编辑分组' : '新建分组'; $('#group-name').value = group?.name || ''; $('#group-error').textContent = ''; renderColors(); $('#group-dialog').showModal(); $('#group-name').focus();
 }
 function renderColors(focus = false) {
   const host = $('#group-colors');
@@ -446,23 +495,32 @@ async function stackAction(action) {
     const result = await window.clips.stack(action, ids);
     if (!result.ok) notice(result.error);
     else if (action === 'add') notice('已加入顺序粘贴队列');
+    else if (action === 'copy' && isMac()) notice('已复制，请在目标应用按 ⌘V 粘贴');
   } catch (error) { notice(errorText(error)); }
 }
-function jumpHistory(id=primary) { $('#search').value=''; $('#kind-filter').value='all'; $('#days-filter').value='0'; $('#source-filter').value=''; switchTab('all'); if(state.items.some(x=>x.id===id)) { selectItem(id); scrollToItem(id); viewport.focus(); } }
+function resetFilters() {
+  $('#kind-filter').value = 'all';
+  $('#days-filter').value = '0';
+  $('#source-filter').value = '';
+}
+function jumpHistory(id=primary) { $('#search').value=''; resetFilters(); switchTab('all'); if(state.items.some(x=>x.id===id)) { selectItem(id); scrollToItem(id); viewport.focus(); } }
 async function openSettings() {
   try { receive(await window.clips.state()); } catch {}
   if (isMac()) {
+    $('#settings-heading').tabIndex = -1;
+    $('#settings-heading').autofocus = true;
     $('#setting-startup').closest('label').hidden = true;
     $('#setting-ignored-apps').hidden = true;
     $('#setting-ignored-apps-label').hidden = true;
-    $('#mac-app-filter-note').hidden = false;
     $('#setting-shortcut').replaceChildren(...['Cmd+Shift+V', 'Cmd+Option+V', 'Option+V'].map(keys => new Option(shortcutLabel(keys), keys)));
   }
   $('#setting-startup').checked = !!state.settings.openAtLogin; $('#setting-startup').disabled = !state.status.startupSupported; $('#startup-hint').textContent = state.status.startupSupported ? '启动后驻留托盘，不弹出面板；便携版需保留在固定位置' : '请在 Windows 便携版中启用自启动';
   const s = state.settings; $('#setting-theme').value = s.theme; $('#setting-shortcut').value = s.shortcut; $('#setting-retention').value = s.retentionDays;
   $('#setting-separator').value = ({ '\n': 'line', '\n\n': 'paragraph', ' ': 'space', '\t': 'tab' })[s.separator] || 'line';
-  $('#setting-blur').checked = s.hideOnBlur; $('#setting-motion').checked = s.reduceMotion; $('#setting-compact').checked = s.compact; $('#settings-error').textContent = ''; $('#settings-dialog').showModal();
+  $('#setting-blur').checked = s.hideOnBlur; $('#setting-motion').checked = s.reduceMotion; $('#setting-compact').checked = s.compact; $('#settings-error').textContent = '';
   $('#setting-images').checked = s.captureImages; $('#setting-plain').checked = s.alwaysPlainText; $('#setting-confidential').checked = s.ignoreConfidential; $('#setting-ignored-apps').value = (s.ignoredApps || []).join('\n');
+  $('#settings-dialog').showModal();
+  $('.settings-body').scrollTop = 0;
 }
 function confirmAction(title, description, action) {
   const dialog = $('#confirm-dialog'), button = $('#accept-confirm');
@@ -477,7 +535,11 @@ function confirmAction(title, description, action) {
   button.onclick = accept;
   dialog.showModal();
 }
-function toggleFilters() { $('#filters').hidden = !$('#filters').hidden; $('#filters-toggle').setAttribute('aria-expanded', String(!$('#filters').hidden)); render(); }
+function setFiltersOpen(open) {
+  $('#filters').hidden = !open;
+  $('#filters-toggle').setAttribute('aria-expanded', String(open));
+}
+function toggleFilters() { setFiltersOpen($('#filters').hidden); render(); }
 function go(delta, extend = false, edge = null) { if (!visible.length) return; const current = Math.max(0, visible.findIndex(x => x.id === primary)); const index = edge === 'first' ? 0 : edge === 'last' ? visible.length - 1 : Math.max(0, Math.min(visible.length - 1, current + delta)); selectItem(visible[index].id, false, extend); viewport.focus({ preventScroll: true }); scrollToItem(primary); }
 $('#search').oninput = () => { resetScroll(); render(); };
 $('#clear-search').onclick = () => { $('#search').value = ''; resetScroll(); render(); $('#search').focus(); };
@@ -497,8 +559,40 @@ $('#import-image').onclick = async () => {
 };
 for(const action of ['next','copy','reverse','clear']) $('#stack-'+action).onclick = () => stackAction(action);
 $('#hide').onclick = () => window.clips.hide();
+function setPasteAccess(enabled) {
+  $('#manual-paste').hidden = enabled;
+  $('#stack-next').hidden = !enabled;
+  $('#stack-copy').classList.toggle('primary', !enabled);
+  $('#stack-copy').title = enabled ? '' : '复制并移出队列，再到目标应用按 ⌘V';
+}
+window.addEventListener('focus', async () => {
+  if (!isMac()) return;
+  try {
+    const result = await window.clips.pasteAccess();
+    if (result.ok) setPasteAccess(result.autoPaste);
+  } catch (error) { notice(errorText(error)); }
+});
+$('#restart-paste').onclick = () => {
+  const queueHint = state.stack?.length ? '当前顺序粘贴队列将清空。' : '';
+  confirmAction('重启 ClipShelf？', '保存历史记录后重新读取辅助功能权限。' + queueHint, async () => {
+    try {
+      const result = await window.clips.reloadPasteAccess();
+      if (!result.ok) notice(result.error);
+      else if (result.autoPaste) { setPasteAccess(true); notice('自动粘贴已开启'); }
+    } catch (error) { notice(errorText(error)); }
+  });
+};
+$('#paste-settings').onclick = async () => {
+  try {
+    const result = await window.clips.pasteSettings();
+    if (!result.ok) notice(result.error);
+    else setPasteAccess(result.autoPaste);
+  } catch (error) { notice(errorText(error)); }
+};
 $('#about').onclick = $('#about-settings').onclick = () => {
-  $('#about-version').textContent = `ClipShelf ${state.status.version || ''} · 本地剪贴板 · ${state.status.events ? 'Windows 事件采集' : '轮询采集'}`;
+  $('#about-version').textContent = isMac()
+    ? (state.status.version ? `版本 ${state.status.version}` : '')
+    : `ClipShelf ${state.status.version || ''} · 本地剪贴板 · ${state.status.events ? 'Windows 事件采集' : '轮询采集'}`;
   $('#about-dialog').showModal();
 };
 let updateVersion;
@@ -565,13 +659,15 @@ $('#shelf-more').onclick = event => {
 };
 $('#filters-toggle').onclick = toggleFilters;
 for (const selector of ['#kind-filter', '#days-filter', '#source-filter']) $(selector).onchange = () => { resetScroll(); render(); };
-$('#reset-filters').onclick = () => { $('#kind-filter').value = 'all'; $('#days-filter').value = '0'; $('#source-filter').value = ''; resetScroll(); render(); };
+$('#reset-filters').onclick = () => { resetFilters(); resetScroll(); render(); };
 $('#clear').onclick = () => confirmAction('清理历史记录？', `收藏和分组中的内容会保留。操作后可用 ${shortcutLabel('Ctrl+Z')} 撤销。`, () => mutate('clear'));
 $('#remove-group').onclick = () => confirmAction('删除这个分组？', '分组里的内容仍保留在剪贴板历史中。', async () => { const r = await mutate('group-delete', tab); if (r.ok) switchTab('all'); });
 $('#group-form').onsubmit = async event => {
   event.preventDefault();
   const result = await mutate(groupEdit ? 'group-edit' : 'group-add', groupEdit, { name: $('#group-name').value, color: groupColor }, true);
-  if (result.ok) $('#group-dialog').close(); else $('#group-error').textContent = result.error;
+  if (!result.ok) { $('#group-error').textContent = result.error; return; }
+  $('#group-dialog').close();
+  if (isMac()) (viewport.hidden ? $('#search') : viewport).focus({ preventScroll: true });
 };
 $('#preview-edit').onclick = () => openPreview('edit', previewId);
 $('#preview-copy').onclick = () => use([previewId], true); $('#preview-paste').onclick = () => use([previewId]);
@@ -648,7 +744,7 @@ document.addEventListener('keydown', event => {
   if (dialog) { if (ctrl && event.key === 'Enter' && dialog.id === 'preview-dialog' && previewMode !== 'view') { event.preventDefault(); $('#preview-form').requestSubmit(); } return; }
   const key = event.key.toLowerCase(), fromSearch = event.target.id === 'search';
   const inCards = viewport.contains(event.target) && !event.target.closest('button');
-  if (key === 'escape') { event.preventDefault(); if (!menu.hidden) closeMenus(); else if ($('#search').value) { $('#search').value = ''; resetScroll(); render(); } else if (!$('#filters').hidden) { $('#filters').hidden = true; $('#filters-toggle').setAttribute('aria-expanded', 'false'); render(); } else window.clips.hide(); return; }
+  if (key === 'escape') { event.preventDefault(); if (!menu.hidden) closeMenus(); else if ($('#search').value) { $('#search').value = ''; resetScroll(); render(); } else if (!$('#filters').hidden) { setFiltersOpen(false); render(); } else window.clips.hide(); return; }
   if (ctrl && ['f', 'k'].includes(key)) { event.preventDefault(); if (key === 'f' && document.activeElement === $('#search')) toggleFilters(); $('#search').focus(); $('#search').select(); return; }
   const digit = /^[1-9]$/.test(key) ? key : event.shiftKey ? /^Digit([1-9])$/.exec(event.code)?.[1] : null;
   if (ctrl && digit) { event.preventDefault(); const item = visible[Number(digit) - 1]; if (item && !event.repeat) use([item.id], false, event.shiftKey); return; }
@@ -680,7 +776,22 @@ document.addEventListener('keydown', event => {
 document.addEventListener('keyup', event => { if (event.key === primaryModifier()) document.documentElement.classList.remove('show-numbers'); });
 window.addEventListener('blur', () => document.documentElement.classList.remove('show-numbers'));
 window.clips.onState(receive);
-window.clips.onShow(options => { closeMenus(); if (!options?.preserve) { closeDialogs(); $('#search').value = ''; tab = 'all'; selection.clear(); primary = null; resetScroll(); } render(); if(state.status.error)notice(state.status.error); (viewport.hidden ? $('#search') : viewport).focus({ preventScroll: true }); });
+window.clips.onShow(options => {
+  setPasteAccess(options?.autoPaste !== false);
+  closeMenus();
+  if (!options?.preserve) {
+    closeDialogs();
+    $('#search').value = '';
+    if (isMac()) { resetFilters(); setFiltersOpen(false); }
+    tab = 'all';
+    selection.clear();
+    primary = anchor = null;
+    resetScroll();
+  }
+  render();
+  if (state.status.error) notice(state.status.error);
+  if (!document.querySelector('dialog[open]')) (viewport.hidden ? $('#search') : viewport).focus({ preventScroll: true });
+});
 window.clips.onVisible(()=>animateShelf(true));
 window.clips.onHide(() => { closeMenus(); animateShelf(false); });
 window.clips.onSuspend(()=>{closeDialogs();cancelAnimationFrame(renderFrame);cancelAnimationFrame(wheelFrame);wheelFrame=0;$('#shell').style.opacity='0';animation?.cancel();});

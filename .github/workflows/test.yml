@@ -40,3 +40,37 @@ jobs:
           name: ClipShelf-macOS-Apple-Silicon
           path: rust/src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/*.dmg
           if-no-files-found: error
+
+  release-macos:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/macos-v')
+    needs: [test, macos]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ClipShelf-macOS-Apple-Silicon
+          path: release
+      - name: Publish macOS DMG without changing the Windows updater's latest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^macos-v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          version="${TAG#macos-v}"
+          dmg="ClipShelf_${version}_aarch64.dmg"
+          cd release
+          test -s "$dmg"
+          sha256sum "$dmg" > "$dmg.sha256"
+          cat > notes.md <<'NOTES'
+          适用于 Apple Silicon（M 系列），macOS 12.3 及以上。
+          打开 DMG，将 ClipShelf 拖入「应用程序」。在目标输入框按 ⌘⇧V 唤起，双击卡片粘贴。
+          自动粘贴需在「系统设置 → 隐私与安全性 → 辅助功能」中允许 ClipShelf。
+
+          此构建使用临时签名，未经 Apple 公证。macOS 可能阻止首次打开，更新后可能需要重新授权。
+          NOTES
+          gh release create "$TAG" "$dmg" "$dmg.sha256" --verify-tag --latest=false \
+            --title "ClipShelf $version for macOS (Apple Silicon)" --notes-file notes.md

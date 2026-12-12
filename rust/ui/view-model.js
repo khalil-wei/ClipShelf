@@ -26,7 +26,22 @@
     const mins = Math.max(0, Math.floor((now - time) / 60000));
     return mins < 1 ? '刚刚' : mins < 60 ? `${mins} 分钟前` : mins < 1440 ? `${Math.floor(mins / 60)} 小时前` : `${Math.floor(mins / 1440)} 天前`;
   }
-  const model = { kinds, palette, classify, titleFor, queryItems, relativeTime };
+  function emptyState({ tab, filtered, pending, paused, status, settings }) {
+    if (pending) return { heading: '正在搜索…', detail: '' };
+    if (filtered) return { heading: '没有匹配的内容', detail: '试试其他关键词或清除筛选。' };
+    if (tab !== 'all') return { heading: '这里还没有内容', detail: tab === 'star' ? '点按卡片上的星标即可收藏。' : '将卡片拖到分组，或通过卡片菜单加入。' };
+    if (status.platform === 'macos') {
+      if (paused) return { heading: '记录已暂停', detail: '点按「继续记录」后，再复制内容。' };
+      if (status.capturePermissionDenied) return { heading: '无法访问剪贴板', detail: '在系统设置中允许 ClipShelf 访问剪贴板，然后重新复制。' };
+      if (status.captureBlocked) return { heading: '已暂停采集', detail: '当前无法确认来源，已按应用排除规则跳过记录。' };
+    }
+    return {
+      heading: '剪贴板还没有记录',
+      detail: settings.captureImages ? '复制文字或图片后，内容会显示在这里。' : '复制文字后，内容会显示在这里。',
+      showShortcuts: status.platform !== 'macos' || !!status.shortcut,
+    };
+  }
+  const model = { kinds, palette, classify, titleFor, queryItems, relativeTime, emptyState };
   if (typeof module !== 'undefined' && module.exports) module.exports = model;
   else root.ClipModel = model;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
+import { macIdentity } from './mac-signing.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, '..');
@@ -72,6 +73,12 @@ if (windows) {
 }
 if (!cargoMode && ['dev', 'build', 'bundle'].includes(args[0]) && !args.some(arg => /^(--target(?:=|$)|-t$)/.test(arg))) {
   args.splice(1, 0, '--target', target);
+}
+if (mac && !cargoMode && ['build', 'bundle'].includes(args[0]) && !args.includes('--no-bundle')) {
+  const signingIdentity = macIdentity(env);
+  if (signingIdentity === '-') console.warn('[clipshelf] 使用临时签名，更新后可能需要重新授权。');
+  const config = { bundle: { macOS: { signingIdentity } } };
+  args.splice(1, 0, '--config', JSON.stringify(config));
 }
 if (mac && !cargoMode && args[0] === 'dev') {
   const separator = args.indexOf('--');

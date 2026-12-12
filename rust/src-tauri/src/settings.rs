@@ -7,10 +7,22 @@ pub const SHORTCUTS: [&str; 3] = ["Ctrl+Shift+V", "Ctrl+Alt+V", "Alt+V"];
 #[cfg(target_os = "macos")]
 pub const SHORTCUTS: [&str; 3] = ["Cmd+Shift+V", "Cmd+Option+V", "Option+V"];
 
-pub const MIN_HEIGHT: f64 = if cfg!(target_os = "macos") { 244.0 } else { 290.0 };
+pub const MIN_HEIGHT: f64 = if cfg!(target_os = "macos") {
+    244.0
+} else {
+    290.0
+};
 pub const MAX_HEIGHT: f64 = 640.0;
-pub const COMPACT_HEIGHT: f64 = if cfg!(target_os = "macos") { 264.0 } else { 302.0 };
-pub const COMPACT_THRESHOLD: f64 = if cfg!(target_os = "macos") { 290.0 } else { 345.0 };
+pub const COMPACT_HEIGHT: f64 = if cfg!(target_os = "macos") {
+    264.0
+} else {
+    302.0
+};
+pub const COMPACT_THRESHOLD: f64 = if cfg!(target_os = "macos") {
+    290.0
+} else {
+    345.0
+};
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]

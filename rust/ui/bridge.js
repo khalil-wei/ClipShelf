@@ -41,6 +41,10 @@
       }
       return value;
     },
+    sourceIcon: (id, bundle) => request('source-icon', { id, bundle }),
+    pasteSettings: () => request('paste-settings'),
+    pasteAccess: () => request('paste-access'),
+    reloadPasteAccess: () => request('reload-paste-access'),
     search: query => request('search', { query }),
     text: id => request('text', { id }),
     mutate: (action, id, value) => request('mutate', { action, id, value }),

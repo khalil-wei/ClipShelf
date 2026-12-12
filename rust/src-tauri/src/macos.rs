@@ -1,22 +1,25 @@
-use crate::{media, settings::Settings, utf16};
+use crate::{media, settings::Settings, store::SourceApp, utf16};
 use dispatch2::DispatchQueue;
 use image::DynamicImage;
 use objc2::{
     rc::{autoreleasepool, Retained},
     runtime::{AnyObject, NSObjectProtocol},
-    sel, MainThreadMarker,
+    sel, AnyThread, MainThreadMarker,
 };
 use objc2_app_kit::{
     NSApplication, NSApplicationActivationOptions, NSBitmapImageFileType, NSBitmapImageRep,
     NSEvent, NSEventModifierFlags, NSPasteboard, NSPasteboardAccessBehavior, NSPasteboardTypeHTML,
     NSPasteboardTypePNG, NSPasteboardTypeString, NSPasteboardTypeTIFF, NSRunningApplication,
-    NSWorkspace,
+    NSWorkspace, NSWorkspaceApplicationKey, NSWorkspaceDidDeactivateApplicationNotification,
 };
 use objc2_core_graphics::{
     CGEvent, CGEventFlags, CGEventSource, CGEventSourceStateID, CGPreflightPostEventAccess,
     CGRequestPostEventAccess,
 };
-use objc2_foundation::{NSArray, NSData, NSDictionary, NSNumber, NSString};
+use objc2_foundation::{
+    NSArray, NSData, NSDictionary, NSFileManager, NSNotification, NSNumber, NSRect, NSSize,
+    NSString, NSURL,
+};
 use std::{
     ffi::c_void,
     ptr, thread,
@@ -98,9 +101,183 @@ pub fn capture_sample() -> (u32, bool) {
     })
 }
 
-pub fn source() -> String {
-    // shortcut: 系统未公开可验证的剪贴板来源，只有存在可信来源 API 时才开启按应用匹配。
-    String::new()
+#[derive(Default)]
+struct AppSwitches {
+    // 只留最近一次离开的进程，以及当前剪贴板版本首次切换时的进程。
+    departed: Option<(isize, Instant)>,
+    source: Option<(u32, isize)>,
+}
+
+impl AppSwitches {
+    fn record(&mut self, sequence: u32, pid: isize, now: Instant) {
+        self.departed = Some((pid, now));
+        if self.source.is_none_or(|(version, _)| version != sequence) {
+            self.source = Some((sequence, pid));
+        }
+    }
+
+    fn source_pid(&self, sequence: u32, active: isize) -> isize {
+        self.source
+            .filter(|(version, _)| *version == sequence)
+            .map_or(active, |(_, pid)| pid)
+    }
+
+    fn recent_target(&self, now: Instant, own: isize) -> Option<isize> {
+        self.departed
+            .filter(|&(pid, at)| {
+                pid > 0 && pid != own && now.saturating_duration_since(at) < Duration::from_secs(1)
+            })
+            .map(|(pid, _)| pid)
+    }
+}
+
+static SWITCHES: std::sync::Mutex<AppSwitches> = std::sync::Mutex::new(AppSwitches {
+    departed: None,
+    source: None,
+});
+
+pub fn observe_switches() {
+    let center = NSWorkspace::sharedWorkspace().notificationCenter();
+    let callback = block2::RcBlock::new(|note: ptr::NonNull<NSNotification>| {
+        // 通知对象在回调期间有效，应用信息由 NSWorkspace 提供。
+        let Some(info) = (unsafe { note.as_ref() }).userInfo() else {
+            return;
+        };
+        let Some(app) = info
+            .objectForKey(unsafe { NSWorkspaceApplicationKey })
+            .and_then(|app| app.downcast::<NSRunningApplication>().ok())
+        else {
+            return;
+        };
+        let pid = app.processIdentifier() as isize;
+        let version = sequence();
+        if let Ok(mut switches) = SWITCHES.lock() {
+            switches.record(version, pid, Instant::now());
+        }
+    });
+    // 通知中心持有观察者，生命周期与该进程相同。回调不捕获任何线程局部对象。
+    unsafe {
+        let _ = center.addObserverForName_object_queue_usingBlock(
+            Some(NSWorkspaceDidDeactivateApplicationNotification),
+            None,
+            None,
+            &callback,
+        );
+    }
+}
+
+pub fn recent_target() -> Option<isize> {
+    SWITCHES
+        .lock()
+        .ok()?
+        .recent_target(Instant::now(), std::process::id() as isize)
+}
+
+fn clean_name(name: &str) -> Option<String> {
+    let name: String = name
+        .trim()
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(80)
+        .collect();
+    (!name.is_empty()).then_some(name)
+}
+
+fn valid_bundle(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 255
+        && id
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'-' | b'_'))
+}
+
+fn running_source(app: &NSRunningApplication) -> Option<SourceApp> {
+    let name = clean_name(&app.localizedName()?.to_string())?;
+    let bundle = app
+        .bundleIdentifier()
+        .map(|id| id.to_string())
+        .filter(|id| valid_bundle(id))
+        .unwrap_or_default();
+    Some(SourceApp { name, bundle })
+}
+
+fn declared_source(bundle: &NSString) -> Option<SourceApp> {
+    if bundle.len() > 255 || !valid_bundle(&bundle.to_string()) {
+        return None;
+    }
+    if let Some(source) = NSRunningApplication::runningApplicationsWithBundleIdentifier(bundle)
+        .firstObject()
+        .and_then(|app| running_source(&app))
+    {
+        return Some(source);
+    }
+    // 应用可能在轮询前已经退出，仍可从已安装的应用获取本地化名称。
+    let url = NSWorkspace::sharedWorkspace().URLForApplicationWithBundleIdentifier(bundle)?;
+    let name = NSFileManager::defaultManager()
+        .displayNameAtPath(&*url.path()?)
+        .to_string();
+    let name = clean_name(name.strip_suffix(".app").unwrap_or(&name))?;
+    Some(SourceApp {
+        name,
+        bundle: bundle.to_string(),
+    })
+}
+
+// 展示用的来源不是安全凭证，不能用于按应用排除或投递粘贴事件。
+pub fn source(sequence: u32) -> SourceApp {
+    on_main(|| {
+        let board = NSPasteboard::generalPasteboard();
+        if board.changeCount() as u32 != sequence {
+            return SourceApp::default();
+        }
+        let declared = NSString::from_str("org.nspasteboard.source");
+        if board
+            .types()
+            .is_some_and(|types| types.containsObject(&declared))
+        {
+            if let Some(source) = board
+                .stringForType(&declared)
+                .and_then(|id| declared_source(&id))
+            {
+                return source;
+            }
+        }
+        let active = foreground();
+        let pid = SWITCHES
+            .lock()
+            .map_or(active, |s| s.source_pid(sequence, active));
+        if pid <= 0 || pid == std::process::id() as isize {
+            return SourceApp::default();
+        }
+        NSRunningApplication::runningApplicationWithProcessIdentifier(pid as i32)
+            .and_then(|app| running_source(&app))
+            .unwrap_or_default()
+    })
+}
+
+pub fn source_icon(bundle: &str) -> Option<String> {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    if !valid_bundle(bundle) {
+        return None;
+    }
+    let bytes = on_main(|| {
+        let workspace = NSWorkspace::sharedWorkspace();
+        let url = workspace.URLForApplicationWithBundleIdentifier(&NSString::from_str(bundle))?;
+        let icon = workspace.iconForFile(&*url.path()?);
+        let mut rect = NSRect::new(Default::default(), NSSize::new(36., 36.));
+        // 有效的栈上矩形，只取系统应用图标，不接收前端传入的路径。
+        let image = unsafe { icon.CGImageForProposedRect_context_hints(&mut rect, None, None) }?;
+        let rep = NSBitmapImageRep::initWithCGImage(NSBitmapImageRep::alloc(), &image);
+        let png = unsafe {
+            rep.representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new())
+        }?;
+        Some(png.to_vec())
+    })?;
+    let icon = media::decode(&bytes).ok()?.thumbnail(36, 36);
+    Some(format!(
+        "data:image/png;base64,{}",
+        STANDARD.encode(media::png(&icon).ok()?)
+    ))
 }
 
 pub fn ignored(settings: &Settings, _: &str) -> Option<&'static str> {
@@ -311,7 +488,33 @@ fn paste_key_code(mut characters: impl FnMut(u16) -> Option<String>) -> Option<u
         .find(|&code| matches!(characters(code).as_deref(), Some("v" | "V")))
 }
 
-pub fn paste(target: isize, shelf: isize, expected_sequence: u32) -> Result<(), String> {
+pub fn can_auto_paste() -> bool {
+    on_main(|| CGPreflightPostEventAccess())
+}
+
+pub fn open_paste_settings() -> Result<(), String> {
+    on_main(|| {
+        // 仅在用户点击授权入口时请求权限，避免系统弹窗打断焦点恢复。
+        if CGPreflightPostEventAccess() || CGRequestPostEventAccess() {
+            return Ok(());
+        }
+        let url = NSURL::URLWithString(&NSString::from_str(
+            "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
+        ));
+        if url.is_some_and(|url| NSWorkspace::sharedWorkspace().openURL(&url)) {
+            Ok(())
+        } else {
+            Err("请在系统设置 → 隐私与安全性 → 辅助功能中允许 ClipShelf。".into())
+        }
+    })
+}
+
+pub enum PasteOutcome {
+    Sent,
+    Manual,
+}
+
+pub fn paste(target: isize, shelf: isize, expected_sequence: u32) -> Result<PasteOutcome, String> {
     let permitted_target = |active| active == target || active == shelf;
     let pid = i32::try_from(target).map_err(|_| "原应用不可用。")?;
     // 观察其他应用激活需要主运行循环继续处理事件。
@@ -321,9 +524,6 @@ pub fn paste(target: isize, shelf: isize, expected_sequence: u32) -> Result<(), 
         || !permitted_target(foreground())
     {
         return Err("原应用不可用或前台应用已切换。".into());
-    }
-    if !on_main(|| CGPreflightPostEventAccess() || CGRequestPostEventAccess()) {
-        return Err("请在系统设置的辅助功能中允许 ClipShelf 自动粘贴。".into());
     }
     let application = on_main(|| -> Result<_, String> {
         let application = NSRunningApplication::runningApplicationWithProcessIdentifier(pid)
@@ -354,10 +554,10 @@ pub fn paste(target: isize, shelf: isize, expected_sequence: u32) -> Result<(), 
         }
         Ok(application)
     })?;
-    let deadline = Instant::now() + Duration::from_millis(350);
+    let deadline = Instant::now() + Duration::from_millis(700);
     loop {
         let active = foreground();
-        if active == target {
+        if active == target && application.isActive() {
             break;
         }
         if !permitted_target(active) || application.isTerminated() || Instant::now() >= deadline {
@@ -366,6 +566,16 @@ pub fn paste(target: isize, shelf: isize, expected_sequence: u32) -> Result<(), 
         thread::sleep(Duration::from_millis(15));
     }
     on_main(|| {
+        // 交还焦点不需要辅助功能权限。未获授权时让用户在原输入框手动粘贴。
+        if !CGPreflightPostEventAccess() {
+            if foreground() != target || application.isTerminated() {
+                return Err("前台应用已切换。".into());
+            }
+            if sequence() != expected_sequence {
+                return Err("剪贴板内容已被其他应用更新。".into());
+            }
+            return Ok(PasteOutcome::Manual);
+        }
         // 部分布局按下 Command 时会切换映射，必须根据实际的组合键查找字母 V。
         let paste_key = paste_key_code(|code| {
             let event = CGEvent::new_keyboard_event(None, code, true)?;
@@ -389,12 +599,37 @@ pub fn paste(target: isize, shelf: isize, expected_sequence: u32) -> Result<(), 
         // 仅向原进程发送，避免系统焦点变化时把内容粘贴到其他应用。
         CGEvent::post_to_pid(pid, Some(&key_down));
         CGEvent::post_to_pid(pid, Some(&key_up));
-        Ok(())
+        Ok(PasteOutcome::Sent)
     })
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn source_identifiers_are_bounded_and_not_paths() {
+        assert!(super::valid_bundle("com.apple.Safari"));
+        assert!(!super::valid_bundle(""));
+        assert!(!super::valid_bundle("../Example.app"));
+        assert!(!super::valid_bundle(&"a".repeat(256)));
+    }
+
+    #[test]
+    fn rapid_switches_keep_copy_source_separate_from_paste_target() {
+        let now = super::Instant::now();
+        let mut switches = super::AppSwitches::default();
+        assert_eq!(switches.source_pid(8, 11), 11);
+        switches.record(8, 11, now);
+        switches.record(8, 22, now);
+        assert_eq!(switches.source_pid(8, 33), 11);
+        assert_eq!(switches.source_pid(9, 33), 33);
+        assert_eq!(switches.recent_target(now, 33), Some(22));
+        assert_eq!(switches.recent_target(now, 22), None);
+        assert_eq!(
+            switches.recent_target(now + super::Duration::from_secs(2), 33),
+            None
+        );
+    }
+
     #[test]
     fn selects_only_v_from_the_command_key_mapping() {
         use super::{paste_key_code, ANSI_V};
