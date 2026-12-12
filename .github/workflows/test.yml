@@ -59,15 +59,23 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          [[ "$TAG" =~ ^macos-v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$TAG" =~ ^macos-v[0-9]+\.[0-9]+\.[0-9]+(-r[1-9][0-9]*)?$ ]]
           version="${TAG#macos-v}"
+          version="${version%%-r*}"
           dmg="ClipShelf_${version}_aarch64.dmg"
           cd release
           test -s "$dmg"
           sha256sum "$dmg" > "$dmg.sha256"
           target="v$version"
           gh release view "$target" --json body --jq .body > notes.md
-          gh release upload "$target" "$dmg" "$dmg.sha256"
+          if [[ "$TAG" == *-r* ]]; then
+            gh release upload "$target" "$dmg" "$dmg.sha256" --clobber
+          else
+            gh release upload "$target" "$dmg" "$dmg.sha256"
+          fi
+          if grep -Eq '^## macOS([[:space:]]|$)' notes.md; then
+            exit 0
+          fi
           cat >> notes.md <<'NOTES'
 
           ## macOS

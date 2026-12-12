@@ -37,6 +37,8 @@ pub struct AppState {
     updating: AtomicBool,
     #[cfg(target_os = "windows")]
     available_update: Mutex<Option<Update>>,
+    #[cfg(target_os = "macos")]
+    dock_free: AtomicBool,
     target: AtomicIsize,
     visibility: AtomicU64,
     latch: AtomicBool,
@@ -60,6 +62,8 @@ impl AppState {
             updating: AtomicBool::new(false),
             #[cfg(target_os = "windows")]
             available_update: Mutex::new(None),
+            #[cfg(target_os = "macos")]
+            dock_free: AtomicBool::new(false),
             target: AtomicIsize::new(0),
             visibility: AtomicU64::new(0),
             latch: AtomicBool::new(false),
@@ -330,36 +334,64 @@ fn fit(app: &tauri::AppHandle, _target: isize, height: Option<f64>) {
     let (x, y, width, height, scale) = platform::work_area(_target);
     #[cfg(target_os = "macos")]
     let (x, y, width, height, scale) = {
-        let monitor = if window.is_visible().unwrap_or(false) {
-            window.current_monitor().ok().flatten()
-        } else {
-            use objc2_core_graphics::CGEvent;
-            // macOS 的显示器查找使用 Quartz 全局点坐标，Tauri 的光标查询返回物理像素。
-            CGEvent::new(None).and_then(|event| {
+        let layout = height.is_none().then(|| platform::window_layout(_target));
+        let target_monitor = layout
+            .as_ref()
+            .and_then(|l| l.target_center())
+            .and_then(|(x, y)| window.monitor_from_point(x, y).ok().flatten());
+        let monitor = target_monitor.or_else(|| {
+            if window.is_visible().unwrap_or(false) {
+                window.current_monitor().ok().flatten()
+            } else {
+                use objc2_core_graphics::CGEvent;
+                let event = CGEvent::new(None)?;
                 let position = CGEvent::location(Some(&event));
                 window
                     .monitor_from_point(position.x, position.y)
                     .ok()
                     .flatten()
-            })
-        };
+            }
+        });
         let Some(monitor) = monitor.or_else(|| window.primary_monitor().ok().flatten()) else {
             return;
         };
-        let area = monitor.work_area();
-        (
-            area.position.x,
-            area.position.y,
-            area.size.width as i32,
-            area.size.height as i32,
-            monitor.scale_factor(),
-        )
+        let scale = monitor.scale_factor();
+        let pos = monitor.position();
+        let size = monitor.size();
+        if let Some(layout) = layout {
+            let screen = [
+                pos.x as f64,
+                pos.y as f64,
+                size.width as f64,
+                size.height as f64,
+            ]
+            .map(|n| n / scale);
+            s.dock_free.store(layout.fills(screen), Ordering::SeqCst);
+        }
+        if s.dock_free.load(Ordering::SeqCst) {
+            (pos.x, pos.y, size.width as i32, size.height as i32, scale)
+        } else {
+            let area = monitor.work_area();
+            (
+                area.position.x,
+                area.position.y,
+                area.size.width as i32,
+                area.size.height as i32,
+                scale,
+            )
+        }
     };
-    let (side, bottom) = if cfg!(target_os = "macos") {
-        (0.0, 12.0)
-    } else {
-        (8.0, 4.0)
-    };
+    #[cfg(target_os = "macos")]
+    let (side, bottom) = (
+        0.0,
+        if s.dock_free.load(Ordering::SeqCst) {
+            0.0
+        } else {
+            12.0
+        },
+    );
+    #[cfg(target_os = "windows")]
+    let (side, bottom) = (8.0, 4.0);
     let side_inset = (side * scale).round() as i32;
     let bottom_inset = (bottom * scale).round() as i32;
     let panel_width = (width - 2 * side_inset).max(1);
@@ -475,6 +507,8 @@ fn show(app: &tauri::AppHandle, target: Option<isize>) {
     s.visibility.fetch_add(1, Ordering::SeqCst);
     s.target.store(target, Ordering::SeqCst);
     if visible {
+        #[cfg(target_os = "macos")]
+        fit(app, target, None);
         emit_show(&window, true);
         let _ = window.emit("shelf-visible", ());
         let _ = window.set_focus();
@@ -1556,6 +1590,26 @@ pub fn run() {
                 },
             );
             let window = window_builder.build()?;
+            #[cfg(target_os = "macos")]
+            {
+                let handle = app.handle().clone();
+                platform::observe_layout(move || {
+                    let app = handle.clone();
+                    let s = state(&app);
+                    let epoch = s.visibility.load(Ordering::SeqCst);
+                    // 等待空间切换动画结束，避免读到过渡中的窗口或覆盖新的快捷键唤起。
+                    std::thread::spawn(move || {
+                        std::thread::sleep(std::time::Duration::from_millis(350));
+                        if s.visibility.load(Ordering::SeqCst) == epoch
+                            && !s.showing.load(Ordering::SeqCst)
+                            && !s.hiding.load(Ordering::SeqCst)
+                            && shelf(&app).is_some_and(|w| w.is_visible().unwrap_or(false))
+                        {
+                            fit(&app, 0, None);
+                        }
+                    });
+                });
+            }
             let dark = window.theme().ok() == Some(tauri::Theme::Dark);
             let s = state(app.handle());
             s.runtime.lock().unwrap().dark = dark;

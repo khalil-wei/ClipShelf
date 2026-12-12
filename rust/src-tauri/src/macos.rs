@@ -14,7 +14,7 @@ use objc2_app_kit::{
 };
 use objc2_core_graphics::{
     CGEvent, CGEventFlags, CGEventSource, CGEventSourceStateID, CGPreflightPostEventAccess,
-    CGRequestPostEventAccess,
+    CGRequestPostEventAccess, CGWindowListCopyWindowInfo, CGWindowListOption,
 };
 use objc2_foundation::{
     NSArray, NSData, NSDictionary, NSFileManager, NSNotification, NSNumber, NSRect, NSSize,
@@ -470,6 +470,154 @@ pub fn write_image(_: isize, image: &DynamicImage) -> Result<u32, String> {
     on_main(|| write_data(&[(unsafe { NSPasteboardTypePNG }, &NSData::from_vec(png))]))
 }
 
+fn covers_screen([x, y, w, h]: [f64; 4], [left, top, width, height]: [f64; 4]) -> bool {
+    // 刘海屏的全屏窗口可能从摄像头下方开始，底边和两侧仍须贴合。
+    (x - left).abs() <= 1.
+        && (w - width).abs() <= 1.
+        && (y - top).abs() <= 48.
+        && (y + h - top - height).abs() <= 1.
+}
+
+pub fn observe_layout(refresh: impl Fn() + Send + Sync + 'static) {
+    use objc2_app_kit::{
+        NSApplicationDidChangeScreenParametersNotification,
+        NSWorkspaceActiveSpaceDidChangeNotification,
+    };
+    use objc2_foundation::NSNotificationCenter;
+    let callback = block2::RcBlock::new(move |_: ptr::NonNull<NSNotification>| refresh());
+    // 两个通知中心分别持有回调直到进程退出。
+    unsafe {
+        for (center, name) in [
+            (
+                NSWorkspace::sharedWorkspace().notificationCenter(),
+                NSWorkspaceActiveSpaceDidChangeNotification,
+            ),
+            (
+                NSNotificationCenter::defaultCenter(),
+                NSApplicationDidChangeScreenParametersNotification,
+            ),
+        ] {
+            let _ = center.addObserverForName_object_queue_usingBlock(
+                Some(name),
+                None,
+                None,
+                &callback,
+            );
+        }
+    }
+}
+
+type Bounds = [f64; 4];
+
+#[derive(Default)]
+pub struct WindowLayout {
+    target: Option<Bounds>,
+    windows: Vec<Bounds>,
+}
+
+impl WindowLayout {
+    fn record(&mut self, is_target: bool, rect: Bounds) {
+        // 全屏标题栏也可能是同一进程的独立零层窗口，自动隐藏时甚至位于屏幕上方。
+        if rect[2] < 1. || rect[3] <= 64. {
+            return;
+        }
+        if is_target && self.target.is_none() {
+            self.target = Some(rect);
+            self.windows.insert(0, rect);
+        } else {
+            self.windows.push(rect);
+        }
+    }
+
+    pub fn target_center(&self) -> Option<(f64, f64)> {
+        self.target.map(|[x, y, w, h]| (x + w / 2., y + h / 2.))
+    }
+
+    pub fn fills(&self, screen: Bounds) -> bool {
+        let [left, top, width, height] = screen;
+        let right = left + width;
+        let spans_height = |[_, y, _, h]: Bounds| {
+            y >= top - 1. && y <= top + 48. && (y + h - top - height).abs() <= 1.
+        };
+        // 只判定当前屏上的前排窗口，避免把后面的普通窗口拼成分屏。
+        let mut local = self.windows.iter().copied().filter(|[x, y, w, h]| {
+            (left..right).contains(&(x + w / 2.)) && (top..top + height).contains(&(y + h / 2.))
+        });
+        let Some(first) = local.next() else {
+            return false;
+        };
+        if covers_screen(first, screen) {
+            return true;
+        }
+        if !spans_height(first) {
+            return false;
+        }
+        let Some(second) = local.next() else {
+            return false;
+        };
+        let (a, b) = if first[0] < second[0] {
+            (first, second)
+        } else {
+            (second, first)
+        };
+        let gap = b[0] - a[0] - a[2];
+        spans_height(second)
+            && (a[0] - left).abs() <= 1.
+            && (b[0] + b[2] - right).abs() <= 1.
+            && (a[1] - b[1]).abs() <= 1.
+            && (0.0..=24.).contains(&gap)
+    }
+}
+
+// Quartz 按从前到后的顺序返回窗口。只读取进程和几何信息。
+pub fn window_layout(pid: isize) -> WindowLayout {
+    autoreleasepool(|_| {
+        let Some(list) = CGWindowListCopyWindowInfo(
+            CGWindowListOption::OptionOnScreenOnly | CGWindowListOption::ExcludeDesktopElements,
+            0,
+        ) else {
+            return WindowLayout::default();
+        };
+        type Info = NSDictionary<NSString, AnyObject>;
+        // Core Graphics 返回 CFDictionary 数组，与 NSArray/NSDictionary 可桥接。
+        let windows = unsafe { &*std::ptr::from_ref(&*list).cast::<NSArray<Info>>() };
+        let number = |info: &Info, key: &str| {
+            info.objectForKey(&NSString::from_str(key))?
+                .downcast::<NSNumber>()
+                .ok()
+                .map(|n| n.doubleValue())
+        };
+        let bounds = |info: &Info| -> Option<(isize, Bounds)> {
+            let owner = number(info, "kCGWindowOwnerPID")? as isize;
+            if owner == std::process::id() as isize || number(info, "kCGWindowLayer")? != 0. {
+                return None;
+            }
+            let bounds = info
+                .objectForKey(&NSString::from_str("kCGWindowBounds"))?
+                .downcast::<NSDictionary>()
+                .ok()?;
+            // 窗口边界的键为 NSString，值为 NSNumber。
+            let b = unsafe { &*std::ptr::from_ref(&*bounds).cast::<Info>() };
+            Some((
+                owner,
+                [
+                    number(b, "X")?,
+                    number(b, "Y")?,
+                    number(b, "Width")?,
+                    number(b, "Height")?,
+                ],
+            ))
+        };
+        let mut layout = WindowLayout::default();
+        for i in 0..windows.count() {
+            if let Some((owner, rect)) = bounds(&windows.objectAtIndex(i)) {
+                layout.record(pid > 0 && owner == pid, rect);
+            }
+        }
+        layout
+    })
+}
+
 pub fn foreground() -> isize {
     on_main(|| {
         NSWorkspace::sharedWorkspace()
@@ -605,6 +753,47 @@ pub fn paste(target: isize, shelf: isize, expected_sequence: u32) -> Result<Past
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn full_screen_requires_the_selected_displays_bottom_and_sides() {
+        let screen = [0., 0., 1440., 900.];
+        let fills = |windows| {
+            super::WindowLayout {
+                target: None,
+                windows,
+            }
+            .fills(screen)
+        };
+        let left = [0., 32., 560., 868.];
+        let right = [572., 32., 868., 868.];
+        assert!(fills(vec![right, left]));
+        assert!(fills(vec![left, right]));
+        assert!(!fills(vec![left]));
+        assert!(!fills(vec![left, [600., 32., 840., 868.]]));
+        assert!(!fills(vec![[0., 25., 720., 813.], [720., 25., 720., 813.]]));
+        assert!(fills(vec![[-1440., 0., 1440., 900.], screen]));
+        assert!(!fills(vec![[40., 60., 800., 600.], screen]));
+        let layout = super::WindowLayout {
+            target: Some([-1440., 0., 1440., 900.]),
+            windows: vec![],
+        };
+        assert_eq!(layout.target_center(), Some((-720., 450.)));
+        let mut layout = super::WindowLayout::default();
+        layout.record(true, [0., -44., 1440., 44.]);
+        layout.record(false, [10., 30., 250., 150.]);
+        layout.record(true, screen);
+        assert_eq!(layout.target_center(), Some((720., 450.)));
+        assert!(layout.fills(screen));
+        assert!(super::covers_screen(screen, screen));
+        assert!(super::covers_screen([0., 32., 1440., 868.], screen));
+        assert!(!super::covers_screen([0., 25., 1440., 813.], screen));
+        assert!(!super::covers_screen([0., 0., 720., 900.], screen));
+        assert!(!super::covers_screen([-1440., 0., 1440., 900.], screen));
+        assert!(super::covers_screen(
+            [-1440., -100., 1440., 900.],
+            [-1440., -100., 1440., 900.]
+        ));
+    }
+
     #[test]
     fn source_identifiers_are_bounded_and_not_paths() {
         assert!(super::valid_bundle("com.apple.Safari"));

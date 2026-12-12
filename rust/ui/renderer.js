@@ -541,7 +541,7 @@ function setFiltersOpen(open) {
 }
 function toggleFilters() { setFiltersOpen($('#filters').hidden); render(); }
 function go(delta, extend = false, edge = null) { if (!visible.length) return; const current = Math.max(0, visible.findIndex(x => x.id === primary)); const index = edge === 'first' ? 0 : edge === 'last' ? visible.length - 1 : Math.max(0, Math.min(visible.length - 1, current + delta)); selectItem(visible[index].id, false, extend); viewport.focus({ preventScroll: true }); scrollToItem(primary); }
-$('#search').oninput = () => { resetScroll(); render(); };
+$('#search').oninput = () => { primary = anchor = null; selection.clear(); resetScroll(); render(); };
 $('#clear-search').onclick = () => { $('#search').value = ''; resetScroll(); render(); $('#search').focus(); };
 $('#stack-add').onclick = () => stackAction('add');
 $('#import-image').onclick = async () => {
@@ -760,10 +760,10 @@ document.addEventListener('keydown', event => {
   if (ctrl && key === 'c' && !editing) { event.preventDefault(); use([...selection], true); return; }
   if (isMac() && ctrl && key === 'd' && !editing && selection.size) { event.preventDefault(); if (!event.repeat) mutate('star', [...selection]); return; }
   if (ctrl && ['e', 'r'].includes(key) && primary) { event.preventDefault(); openPreview(key === 'e' ? 'edit' : 'rename'); return; }
-  if (fromSearch && primary && !ctrl && !event.altKey && ['enter', 'arrowup', 'arrowdown'].includes(key)) {
+  if (fromSearch && primary && !ctrl && !event.altKey && ['arrowup', 'arrowdown'].includes(key)) {
     event.preventDefault(); viewport.focus({ preventScroll: true }); scrollToItem(primary); return;
   }
-  if (key === 'enter' && inCards && primary) { event.preventDefault(); if (!event.repeat) use([...selection], false, event.shiftKey); return; }
+  if (key === 'enter' && (inCards || (fromSearch && !ctrl && !event.altKey)) && primary) { event.preventDefault(); if (!event.repeat) use(fromSearch ? [primary] : [...selection], false, event.shiftKey); return; }
   if (inCards && ['arrowright', 'arrowleft', 'arrowdown', 'arrowup', 'home', 'end'].includes(key)) {
     event.preventDefault(); go(key === 'arrowright' || key === 'arrowdown' ? 1 : -1, event.shiftKey, key === 'home' ? 'first' : key === 'end' ? 'last' : null); return;
   }
@@ -771,7 +771,7 @@ document.addEventListener('keydown', event => {
   if (inCards && primary && (key === 'contextmenu' || event.shiftKey && key === 'f10')) { contextMenu(event, primary); return; }
   if (key === ' ') { if (inCards) { event.preventDefault(); openPreview(); } return; }
   if (inCards && (key === 'delete' || isMac() && key === 'backspace') && selection.size) { event.preventDefault(); if (!event.repeat) mutate('delete', [...selection]); return; }
-  if ((inCards || event.target === document.body) && !event.ctrlKey && !event.metaKey && !event.altKey && event.key.length === 1) { $('#search').focus(); $('#search').value += event.key; resetScroll(); render(); event.preventDefault(); }
+  if ((inCards || event.target === document.body) && !event.ctrlKey && !event.metaKey && !event.altKey && event.key.length === 1) { $('#search').focus(); $('#search').value += event.key; $('#search').oninput(); event.preventDefault(); }
 });
 document.addEventListener('keyup', event => { if (event.key === primaryModifier()) document.documentElement.classList.remove('show-numbers'); });
 window.addEventListener('blur', () => document.documentElement.classList.remove('show-numbers'));
