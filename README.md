@@ -13,6 +13,20 @@ ClipShelf 是一款受 Paste 启发的 Windows 和 macOS 剪贴板工具。按�
 
 [查看所有版本](https://github.com/khalil-wei/ClipShelf/releases)
 
+## 界面预览
+
+### macOS · 浅色与深色模式
+
+![macOS · 浅色模式下的剪贴板历史，展示文字、图片、颜色、代码和链接](docs/images/clipshelf-macos-light.jpg)
+
+![macOS · 深色模式下的时间线，卡片显示复制时间和来源应用](docs/images/clipshelf-macos-dark.jpg)
+
+### Windows
+
+![Windows 版剪贴板历史面板，含搜索、收藏分组和内容卡片](docs/images/clipshelf-history.png)
+
+![Windows 版快速预览，显示片段全文](docs/images/clipshelf-preview.png)
+
 ## 安装与更新
 
 ### Windows
@@ -33,14 +47,10 @@ ClipShelf 是一款受 Paste 启发的 Windows 和 macOS 剪贴板工具。按�
 2. 在目标应用的输入框中按上表的快捷键，输入关键词查找，或用方向键浏览。
 3. 选中卡片后按 `Space` 预览，按 `Enter` 或双击粘贴。按 `Shift+Enter` 可以纯文本粘贴。
 
-![Windows 版剪贴板历史面板，含搜索、收藏分组和内容卡片](docs/images/clipshelf-history.png)
-
 - **搜索与筛选**　按内容、类型、时间或来源应用查找。macOS 在剪贴板没有声明来源时会根据前台应用估计，后台复制时可能有偏差。没有来源的旧记录不显示应用名。
 - **预览与编辑**　查看长文本或图片，编辑文本、重命名片段。代码、链接和颜色有各自的预览。
 - **收藏与分组**　收藏常用片段，按用途分组。
 - **顺序粘贴**　将多个片段加入队列，按顺序逐条粘贴。
-
-![Windows 版快速预览，显示片段全文](docs/images/clipshelf-preview.png)
 
 ## 从源码运行
 

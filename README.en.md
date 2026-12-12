@@ -13,6 +13,20 @@ ClipShelf is a Paste-inspired clipboard manager for Windows and macOS. Find text
 
 [View all releases](https://github.com/khalil-wei/ClipShelf/releases)
 
+## Screenshots
+
+### macOS · Light and dark modes
+
+![macOS · Light mode with text, image, color, code, and link cards](docs/images/clipshelf-macos-light.jpg)
+
+![macOS · Dark timeline with copy times and source apps](docs/images/clipshelf-macos-dark.jpg)
+
+### Windows
+
+![Windows history panel with search, groups, and clipboard cards](docs/images/clipshelf-history.png)
+
+![Windows quick preview showing an item's full text before pasting](docs/images/clipshelf-preview.png)
+
 ## Installation and updates
 
 ### Windows
@@ -33,14 +47,10 @@ To enable automatic paste, click **开启自动粘贴…** at the bottom of the 
 2. Focus the destination text field and press the shortcut above. Type to search or use the arrow keys to browse.
 3. Select a card and press `Space` to preview it. Press `Enter` or double-click to paste. Use `Shift+Enter` to paste as plain text.
 
-![Windows history panel with search, groups, and clipboard cards](docs/images/clipshelf-history.png)
-
 - **Search and filter** by content, type, time, or source app. When the clipboard provides no source, ClipShelf on macOS estimates it from the foreground app. Background copies can be misattributed. Older items without a source show no app label.
 - **Preview and edit** long text, inspect images, and rename items. Code, links, and colors have dedicated previews.
 - **Save favorites** and organize frequently used items into groups.
 - **Queue items** and paste them one at a time in order.
-
-![Windows quick preview showing an item's full text before pasting](docs/images/clipshelf-preview.png)
 
 ## Run from source
 
