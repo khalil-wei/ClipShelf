@@ -217,8 +217,8 @@ function installIpc() {
   let searchRequest=0;
   ipcMain.handle('search', async (_, query) => {
     const request=++searchRequest;
-    const ids=await searchCooperatively([...store.items],query,{isCurrent:()=>request===searchRequest});
-    return {ids,revision:shelfUpdates.revision,query};
+    const matches=await searchCooperatively([...store.items],query,{isCurrent:()=>request===searchRequest});
+    return {matches,revision:shelfUpdates.revision,query};
   });
   ipcMain.handle('text', (_, id) => {
     const item=store.items.find(item=>item.id===id);

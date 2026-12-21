@@ -14,12 +14,15 @@
     if (item.kind === 'link') { try { return new URL(item.text.trim()).hostname.replace(/^www\./, ''); } catch {} }
     return item.text.trim().split('\n').find(x => x.trim())?.trim().slice(0, 100) || '未命名片段';
   }
-  function queryItems(items, { tab = 'all', query = '', kind = 'all', days = 0, source = '', now = Date.now(), order = [] } = {}) {
+  function queryItems(items, { tab = 'all', query = '', kind = 'all', days = 0, source = '', now = Date.now(), order = [], matches = null } = {}) {
     const words = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
     const result = items.filter(x => (tab === 'all' || tab === 'star' && x.starred || x.groups.includes(tab)) &&
       (kind === 'all' || x.kind === kind) && (!days || x.updated >= now - days * 86400000) &&
-      (!source || x.source === source) && words.every(w => `${x.text}\n${x.title || ''}\n${x.source || ''}`.toLocaleLowerCase().includes(w)));
+      (!source || x.source === source) && (!matches || matches.has(x.id)) &&
+      words.every(w => `${x.text}\n${x.title || ''}\n${x.source || ''}`.toLocaleLowerCase().includes(w)));
     if (order.length && tab !== 'all' && tab !== 'star') { const rank = new Map(order.map((id, i) => [id, i])); result.sort((a, b) => (rank.get(a.id) ?? Infinity) - (rank.get(b.id) ?? Infinity)); }
+    // Stable sorting keeps history and custom pinboard order within each priority.
+    if (matches) result.sort((a, b) => matches.get(a.id) - matches.get(b.id));
     return result;
   }
   function relativeTime(time, now = Date.now()) {

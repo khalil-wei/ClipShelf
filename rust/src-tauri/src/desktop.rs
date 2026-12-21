@@ -1119,15 +1119,14 @@ fn search(app: &tauri::AppHandle, query: &str, request: u64) -> Result<Value, St
         (runtime.store.items.clone(), runtime.revision())
     };
     let words = crate::utf16::Search::new(query)?;
-    let mut ids = Vec::new();
+    let mut matches = Vec::new();
     let mut chars = 0;
     for (index, item) in items.iter().enumerate() {
         if s.search.load(Ordering::SeqCst) != request {
-            return Ok(json!({"ids":[],"revision":revision,"query":query}));
+            return Ok(json!({"matches":[],"revision":revision,"query":query}));
         }
-        let content = format!("{}\n{}\n{}", item.text, item.title, item.source);
-        if words.matches(&content) {
-            ids.push(&item.id);
+        if let Some(priority) = words.priority(&item.text, &item.title, &item.source) {
+            matches.push((&item.id, priority));
         }
         chars += item.text.len();
         if index % 32 == 31 || chars >= 524288 {
@@ -1135,7 +1134,7 @@ fn search(app: &tauri::AppHandle, query: &str, request: u64) -> Result<Value, St
             chars = 0;
         }
     }
-    Ok(json!({"ids":ids,"revision":revision,"query":query}))
+    Ok(json!({"matches":matches,"revision":revision,"query":query}))
 }
 fn record_packet(
     runtime: &mut Runtime,

@@ -172,18 +172,24 @@ impl Search {
         }
         Ok(Self { patterns })
     }
-    pub fn matches(&self, text: &str) -> bool {
-        let bytes = lower_bytes(text);
-        self.patterns.iter().all(|pattern| {
-            let mut offset = 0;
-            while let Some(found) = pattern.find_at(&bytes, offset) {
-                if found.start() % 2 == 0 {
-                    return true;
+    pub fn priority(&self, text: &str, title: &str, source: &str) -> Option<usize> {
+        let fields = [text, title, source].map(lower_bytes);
+        let mut priority = 0;
+        // 多词可以跨字段命中，优先级由匹配所需的最低优先级字段决定。
+        for pattern in &self.patterns {
+            let field = fields.iter().position(|bytes| {
+                let mut offset = 0;
+                while let Some(found) = pattern.find_at(bytes, offset) {
+                    if found.start() % 2 == 0 {
+                        return true;
+                    }
+                    offset = found.start() + 1;
                 }
-                offset = found.start() + 1;
-            }
-            false
-        })
+                false
+            })?;
+            priority = priority.max(field);
+        }
+        Some(priority)
     }
 }
 pub fn legacy_json(bytes: &[u8]) -> Result<Value, serde_json::Error> {
@@ -266,13 +272,40 @@ mod tests {
     }
     #[test]
     fn search_matches_logical_utf16_units_instead_of_private_transport_encoding() {
-        assert!(!Search::new("e").unwrap().matches(&encode("\u{e000}")));
-        assert!(!Search::new("sd800")
-            .unwrap()
-            .matches(&encode_units(&[0xd800])));
-        assert!(Search::new(&encode_units(&[0xd83d])).unwrap().matches("😀"));
-        assert!(Search::new("中文\u{feff}WINDOWS")
-            .unwrap()
-            .matches("Windows 中文"));
+        assert_eq!(
+            Search::new("e")
+                .unwrap()
+                .priority(&encode("\u{e000}"), "", ""),
+            None
+        );
+        assert_eq!(
+            Search::new("sd800")
+                .unwrap()
+                .priority(&encode_units(&[0xd800]), "", ""),
+            None
+        );
+        assert_eq!(
+            Search::new(&encode_units(&[0xd83d]))
+                .unwrap()
+                .priority("😀", "", ""),
+            Some(0)
+        );
+        assert_eq!(
+            Search::new("中文\u{feff}WINDOWS")
+                .unwrap()
+                .priority("Windows 中文", "", ""),
+            Some(0)
+        );
+    }
+    #[test]
+    fn search_priority_uses_the_last_field_needed_to_match_all_words() {
+        let search = Search::new("ANTIGRAVITY setup").unwrap();
+        assert_eq!(search.priority("Antigravity setup", "", ""), Some(0));
+        assert_eq!(
+            search.priority("setup notes", "Antigravity", "Antigravity"),
+            Some(1)
+        );
+        assert_eq!(search.priority("setup notes", "", "Antigravity"), Some(2));
+        assert_eq!(search.priority("other notes", "", "Antigravity"), None);
     }
 }

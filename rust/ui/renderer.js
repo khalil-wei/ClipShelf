@@ -159,7 +159,7 @@ function render() {
   if (isMac()) $('#source-filter-field').hidden = !sources.length;
   if (sourcesKey !== key) { const selectedSource = $('#source-filter').value; sourcesKey = key; $('#source-filter').replaceChildren(new Option('全部应用', ''), ...sources.map(s => new Option(sourceName(s), s))); if (sources.includes(selectedSource)) $('#source-filter').value = selectedSource; }
   const query=$('#search').value, searching=!!query.trim(), matches=shelfSearch.matches(query,state.revision);
-  visible = queryItems(searching ? matches ? state.items.filter(item=>matches.has(item.id)) : [] : state.items, { tab, kind: $('#kind-filter').value, days: Number($('#days-filter').value), source: $('#source-filter').value, order: state.groups.find(g => g.id === tab)?.order || [] });
+  visible = searching && !matches ? [] : queryItems(state.items, { tab, kind: $('#kind-filter').value, days: Number($('#days-filter').value), source: $('#source-filter').value, order: state.groups.find(g => g.id === tab)?.order || [], matches });
   viewport.setAttribute('aria-busy',String(searching&&!matches));
   const ids = new Set(visible.map(x => x.id)); selection = new Set([...selection].filter(id => ids.has(id)));
   if (!ids.has(primary)) primary = selection.values().next().value ?? visible[0]?.id ?? null;
