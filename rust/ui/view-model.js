@@ -22,7 +22,10 @@
       words.every(w => `${x.text}\n${x.title || ''}\n${x.source || ''}`.toLocaleLowerCase().includes(w)));
     if (order.length && tab !== 'all' && tab !== 'star') { const rank = new Map(order.map((id, i) => [id, i])); result.sort((a, b) => (rank.get(a.id) ?? Infinity) - (rank.get(b.id) ?? Infinity)); }
     // Stable sorting keeps history and custom pinboard order within each priority.
-    if (matches) result.sort((a, b) => matches.get(a.id) - matches.get(b.id));
+    if (matches) {
+      const priority = hit => hit.priority ?? hit;
+      result.sort((a, b) => priority(matches.get(a.id)) - priority(matches.get(b.id)));
+    }
     return result;
   }
   function relativeTime(time, now = Date.now()) {

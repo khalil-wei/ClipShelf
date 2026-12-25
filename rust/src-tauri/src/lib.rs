@@ -5,6 +5,8 @@ pub mod content;
 pub mod crypto;
 mod desktop;
 #[cfg(target_os = "macos")]
+mod mac_startup;
+#[cfg(target_os = "macos")]
 mod mac_update;
 #[cfg(target_os = "macos")]
 mod macos;

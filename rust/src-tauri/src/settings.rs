@@ -87,10 +87,6 @@ impl Settings {
                 *target = value.as_bool().ok_or("设置无效")?;
             }
         }
-        #[cfg(target_os = "macos")]
-        if next.open_at_login {
-            return Err("此版本暂不支持登录时启动");
-        }
         if let Some(value) = values.get("ignoredApps") {
             let error = "请输入应用进程名，每行一个，最多 50 个";
             let apps = value

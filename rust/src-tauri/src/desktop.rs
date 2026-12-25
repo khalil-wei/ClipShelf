@@ -1,9 +1,11 @@
 #[cfg(target_os = "macos")]
+use crate::mac_startup::{startup_read, startup_set, LoginItem};
+#[cfg(target_os = "macos")]
 use crate::mac_update::Update;
 #[cfg(target_os = "macos")]
 use crate::macos as platform;
 #[cfg(target_os = "windows")]
-use crate::win32 as platform;
+use crate::win32::{self as platform, startup_read, startup_set};
 use crate::{
     media,
     runtime::{now, prepare_paste, Runtime},
@@ -596,10 +598,6 @@ fn configure(app: &tauri::AppHandle, next: &crate::settings::Settings) -> Result
             .register(shortcut)
             .map_err(|_| format!("{} 已被其他应用占用，请选择其他快捷键", next.shortcut))?;
     }
-    #[cfg(target_os = "windows")]
-    if platform::startup_read() != next.open_at_login {
-        platform::startup_set(next.open_at_login)?;
-    }
     // 新快捷键和系统设置成功后再释放旧键，失败仍可恢复原快捷键。
     for old in SHORTCUTS {
         if old != next.shortcut {
@@ -647,23 +645,7 @@ fn use_content(
     } else {
         platform::write_text(window_target(&window), &payload.text, &payload.html)?
     };
-    {
-        let mut runtime = s.runtime.lock().unwrap();
-        runtime.last_sequence = seq;
-        #[cfg(target_os = "windows")]
-        {
-            runtime.last_signature = if let Some(id) = &payload.media_id {
-                format!("image:{id}")
-            } else {
-                let html = if payload.html.is_empty() {
-                    String::new()
-                } else {
-                    platform::parse_html(&platform::html_bytes(&payload.html))
-                };
-                media::hash(format!("{}\0{html}", payload.text).as_bytes())
-            };
-        }
-    }
+    s.runtime.lock().unwrap().last_sequence = seq;
     if copy_only {
         return Ok(json!({"ok":true,"copied":true}));
     }
@@ -673,7 +655,7 @@ fn use_content(
         ));
     }
     #[cfg(target_os = "windows")]
-    let result = platform::paste(target, window_target(&window));
+    let result = platform::paste(target, window_target(&window), seq);
     #[cfg(target_os = "macos")]
     let result = match platform::paste(target, window_target(&window), seq) {
         Ok(platform::PasteOutcome::Manual) => {
@@ -683,10 +665,13 @@ fn use_content(
         Ok(platform::PasteOutcome::Sent) => Ok(()),
         Err(error) => Err(error),
     };
+    const CLIPBOARD_CHANGED: &str = "无法确认剪贴板仍是所选内容，已取消粘贴，请重新选择。";
     match result {
         Ok(()) => {
             let mut runtime = s.runtime.lock().unwrap();
-            if runtime.error.starts_with("已复制；自动粘贴失败") {
+            if runtime.error.starts_with("已复制；自动粘贴失败")
+                || runtime.error == CLIPBOARD_CHANGED
+            {
                 runtime.error.clear();
             }
             drop(runtime);
@@ -697,9 +682,9 @@ fn use_content(
             if !window.is_focused().unwrap_or(false) {
                 hide(app, true);
             }
-            #[cfg(target_os = "macos")]
-            if platform::sequence() != seq {
-                return Err("剪贴板内容已更新，请重新选择需要粘贴的记录。".into());
+            if platform::sequence() != seq || (cfg!(target_os = "windows") && seq == 0) {
+                notice_error(app, CLIPBOARD_CHANGED.into());
+                return Err(CLIPBOARD_CHANGED.into());
             }
             let key = if cfg!(target_os = "macos") {
                 "⌘V"
@@ -780,7 +765,19 @@ fn dispatch(app: &tauri::AppHandle, command: &str, args: &Value) -> Result<Value
             let mut runtime = s.runtime.lock().unwrap();
             #[cfg(target_os = "windows")]
             if !s.smoke {
-                runtime.store.settings.open_at_login = platform::startup_read();
+                runtime.store.settings.open_at_login = startup_read();
+            }
+            #[cfg(target_os = "macos")]
+            if !s.smoke {
+                let login = startup_read();
+                runtime.store.settings.open_at_login = login == Ok(LoginItem::Current);
+                let mut packet = runtime.packet(true);
+                match login {
+                    Ok(LoginItem::Moved) => packet["status"]["startupMoved"] = json!(true),
+                    Err(error) => packet["status"]["startupError"] = json!(error),
+                    _ => {}
+                }
+                return Ok(packet);
             }
             Ok(runtime.packet(true))
         }
@@ -843,8 +840,25 @@ fn dispatch(app: &tauri::AppHandle, command: &str, args: &Value) -> Result<Value
             };
             let mut runtime = s.runtime.lock().unwrap();
             let previous = runtime.store.settings.clone();
-            runtime.mutate(action, &ids, args.get("value"), |settings| {
-                configure(app, settings)
+            let value = args.get("value");
+            // 固定面板、切换紧凑模式等也是 settings 请求，不能把缓存值写回系统。
+            let mut login = value
+                .and_then(|v| v.get("openAtLogin"))
+                .and_then(Value::as_bool)
+                .filter(|_| !s.smoke);
+            let mut restore_login = None;
+            runtime.mutate(action, &ids, value, |settings| {
+                let requested = login.take();
+                let result = configure(app, settings);
+                if let Some(enabled) = requested {
+                    result?;
+                    restore_login = Some(startup_set(enabled)?);
+                    return Ok(());
+                }
+                if let Some(restore) = restore_login.take() {
+                    restore()?;
+                }
+                result
             })?;
             if action == "settings" {
                 if runtime.shortcut.is_empty()
@@ -867,7 +881,6 @@ fn dispatch(app: &tauri::AppHandle, command: &str, args: &Value) -> Result<Value
             }
             #[cfg(target_os = "windows")]
             if ["pause", "settings"].contains(&action) {
-                runtime.last_signature.clear();
                 runtime.last_sequence =
                     if !previous.capture_images && runtime.store.settings.capture_images {
                         0
@@ -1140,8 +1153,8 @@ fn search(app: &tauri::AppHandle, query: &str, request: u64) -> Result<Value, St
         if s.search.load(Ordering::SeqCst) != request {
             return Ok(json!({"matches":[],"revision":revision,"query":query}));
         }
-        if let Some(priority) = words.priority(&item.text, &item.title, &item.source) {
-            matches.push((&item.id, priority));
+        if let Some(hit) = words.find(&item.text, &item.title, &item.source) {
+            matches.push((&item.id, hit));
         }
         chars += item.text.len();
         if index % 32 == 31 || chars >= 524288 {
@@ -1156,33 +1169,16 @@ fn record_packet(
     packet: platform::Packet,
     origin: crate::store::SourceApp,
 ) -> Result<bool, String> {
-    // macOS 已按 changeCount 跳过同一次写入。新版本即使内容相同也要交给历史库，
-    // 由它更新来源、时间或重新建立已删除的记录。
+    // 采集层按剪贴板序列号过滤同一次写入。再次复制相同内容时仍需更新来源、时间或恢复已删除的记录。
     let added = match packet {
         platform::Packet::Text { text, html } => {
             if crate::content::trim(&text).is_empty() {
                 return Ok(false);
             }
-            #[cfg(target_os = "windows")]
-            {
-                let signature = media::hash(format!("{text}\0{html}").as_bytes());
-                if runtime.last_signature == signature {
-                    return Ok(false);
-                }
-                runtime.last_signature = signature;
-            }
             runtime.store.add(&text, origin, &html, now())
         }
         platform::Packet::Image(image) => {
             let metadata = runtime.write_image(&image)?;
-            #[cfg(target_os = "windows")]
-            {
-                let signature = format!("image:{}", metadata.media_id);
-                if runtime.last_signature == signature {
-                    return Ok(false);
-                }
-                runtime.last_signature = signature;
-            }
             runtime.store.add_image(metadata, origin, now())?
         }
     };
@@ -1193,7 +1189,7 @@ fn record_packet(
     Ok(true)
 }
 
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(test)]
 #[test]
 fn recopy_updates_origin_and_recovers_deleted_text_and_images() {
     let directory = std::env::temp_dir().join(format!("clipshelf-recopy-{}", uuid::Uuid::new_v4()));
@@ -1266,7 +1262,6 @@ fn monitor(app: tauri::AppHandle, events: std::sync::mpsc::Receiver<()>) {
                 runtime.capture_epoch += 1;
                 #[cfg(target_os = "windows")]
                 {
-                    runtime.last_signature.clear();
                     runtime.last_sequence = platform::sequence();
                 }
                 #[cfg(target_os = "macos")]
@@ -1328,7 +1323,10 @@ fn monitor(app: tauri::AppHandle, events: std::sync::mpsc::Receiver<()>) {
                 )
             };
             #[cfg(target_os = "windows")]
-            let (sequence, may_capture) = (platform::sequence(), true);
+            let (sequence, may_capture) = {
+                let sequence = platform::sequence();
+                (sequence, sequence != 0)
+            };
             #[cfg(target_os = "macos")]
             let (sequence, may_capture) = {
                 let (sequence, denied) = platform::capture_sample();
@@ -1340,10 +1338,7 @@ fn monitor(app: tauri::AppHandle, events: std::sync::mpsc::Receiver<()>) {
                 changed |= policy_changed;
                 (sequence, !denied && !policy_changed)
             };
-            if may_capture
-                && !paused
-                && (sequence != last || (cfg!(target_os = "windows") && last == 0))
-            {
+            if may_capture && !paused && sequence != last {
                 #[cfg(target_os = "windows")]
                 let source = platform::source();
                 #[cfg(target_os = "macos")]
@@ -1390,27 +1385,24 @@ fn monitor(app: tauri::AppHandle, events: std::sync::mpsc::Receiver<()>) {
                     };
                     if capture_still_valid {
                         let mut runtime = s.runtime.lock().unwrap();
+                        // 读取期间面板可能已完成复制并解除 busy，须在锁内排除这次自身写入。
                         if !runtime.store.paused
                             && runtime.capture_epoch == epoch
+                            && runtime.last_sequence != sequence
                             && !s.busy.load(Ordering::SeqCst)
                             && !s.quitting.load(Ordering::SeqCst)
                         {
-                            #[cfg(target_os = "macos")]
-                            {
-                                // 用户拒绝访问时读取可能为空；同一版本不反复触发系统授权。
+                            // macOS 空读也要消费该版本，避免重复请求授权。Windows 空读保留重试机会。
+                            if cfg!(target_os = "macos") || matches!(packet, Ok(Some(_))) {
                                 runtime.last_sequence = sequence;
                             }
                             let captured = match packet {
-                                Ok(Some(packet)) => {
-                                    runtime.last_sequence = sequence;
-                                    record_packet(&mut runtime, packet, origin)
-                                }
+                                Ok(Some(packet)) => record_packet(&mut runtime, packet, origin),
                                 Ok(None) => Ok(false),
                                 Err(error) => Err(error),
                             };
                             match captured {
                                 Ok(true) => {
-                                    runtime.last_sequence = sequence;
                                     runtime.dirty = true;
                                     runtime.error.clear();
                                     changed = true;
@@ -1552,7 +1544,7 @@ pub fn run() {
                 .map_err(std::io::Error::other)?;
             #[cfg(target_os = "windows")]
             if !smoke {
-                runtime.store.settings.open_at_login = platform::startup_read();
+                runtime.store.settings.open_at_login = startup_read();
             }
             #[cfg(target_os = "macos")]
             {

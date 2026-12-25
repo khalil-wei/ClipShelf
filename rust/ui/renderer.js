@@ -51,6 +51,7 @@ const shelfReceiver=new window.ShelfReceiver({
 });
 function receive(next){shelfReceiver.receive(next);}
 const shelfSearch=new window.ShelfSearch({fetchMatches:query=>window.clips.search(query),onResult:scheduleRender,onError:error=>notice(errorText(error))});
+let pendingSelection;
 async function mutate(action, id, value, quiet = false) {
   let result;
   try { result = await window.clips.mutate(action, id, value); }
@@ -116,7 +117,7 @@ function refreshTabs() {
   if (focused) active?.focus();
   if (isMac()) active?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 }
-function switchTab(next) { tab = next; primary = null; anchor = null; selection.clear(); resetScroll(); render(); }
+function switchTab(next) { tab = next; primary = null; anchor = null; pendingSelection = null; selection.clear(); resetScroll(); render(); }
 function resetScroll() { cancelAnimationFrame(wheelFrame); wheelFrame = 0; viewport.scrollLeft = 0; wheelTarget = 0; }
 function render() {
   cancelAnimationFrame(renderFrame);renderFrame=0;
@@ -157,7 +158,14 @@ function render() {
   const sources = [...new Set(state.items.map(x => x.source).filter(Boolean))].sort(); const key = sources.join('\n');
   if (isMac()) $('#source-filter-field').hidden = !sources.length;
   if (sourcesKey !== key) { const selectedSource = $('#source-filter').value; sourcesKey = key; $('#source-filter').replaceChildren(new Option('全部应用', ''), ...sources.map(s => new Option(sourceName(s), s))); if (sources.includes(selectedSource)) $('#source-filter').value = selectedSource; }
-  const query=$('#search').value, searching=!!query.trim(), matches=shelfSearch.matches(query,state.revision);
+  const query=$('#search').value, searching=!!query.trim(), matches=shelfSearch.matches(query,state.searchRevision);
+  // 重查同一关键词时只暂存选择，结果返回前不允许快捷键操作尚未确认的记录。
+  if (searching && !matches) {
+    if (selection.size) pendingSelection = { query, selection, primary, anchor };
+  } else {
+    if (pendingSelection?.query === query) ({ selection, primary, anchor } = pendingSelection);
+    pendingSelection = null;
+  }
   visible = searching && !matches ? [] : queryItems(state.items, { tab, kind: $('#kind-filter').value, days: Number($('#days-filter').value), source: $('#source-filter').value, order: state.groups.find(g => g.id === tab)?.order || [], matches });
   viewport.setAttribute('aria-busy',String(searching&&!matches));
   const ids = new Set(visible.map(x => x.id)); selection = new Set([...selection].filter(id => ids.has(id)));
@@ -219,10 +227,11 @@ function renderWindow() {
   for (const index of indices) {
     const item = visible[index]; if (!item) continue; keep.add(item.id);
     const groupLabel = item.kind !== 'image' && item.groups.length ? item.groups.map(id => state.groups.find(g => g.id === id)?.name).filter(Boolean).join(' · ') : '';
-    const fingerprint = JSON.stringify([isMac(), item.text, item.textLength, item.title, item.kind, item.mediaId, item.hasFormatting, item.starred, groupLabel, item.source, item.sourceBundle, item.updated, item.kind === 'color' ? paper : '']);
+    const hit = shelfSearch.hits?.get(item.id);
+    const fingerprint = JSON.stringify([isMac(), item.text, item.textLength, item.title, item.kind, item.mediaId, item.hasFormatting, item.starred, groupLabel, item.source, item.sourceBundle, item.updated, item.kind === 'color' ? paper : '', hit, shelfSearch.words]);
     let card = cards.get(item.id);
     if (!card || card.dataset.fingerprint !== fingerprint) {
-      const old = card; card = createCard(item, groupLabel, paper); card.dataset.fingerprint = fingerprint; cards.set(item.id, card);
+      const old = card; card = createCard(item, groupLabel, paper, hit); card.dataset.fingerprint = fingerprint; cards.set(item.id, card);
       if (old) {
         const focused = document.activeElement;
         const actionIndex = [...old.querySelectorAll('button')].indexOf(focused);
@@ -268,7 +277,41 @@ function cardOrigin(item) {
   });
   return origin;
 }
-function createCard(item, groupLabel, paper) {
+function highlightMatches(host, ranges = []) {
+  const original = host.textContent, lower = original.toLowerCase();
+  const marked = new Uint8Array(lower.length);
+  // 后端范围覆盖被卡片截断的长词，局部查找补齐可见片段中的重复命中。
+  for (const [start, end] of ranges) marked.fill(1, start, end);
+  for (const word of shelfSearch.words) {
+    for (let at = lower.indexOf(word); at !== -1; at = lower.indexOf(word, at + 1)) {
+      marked.fill(1, at, at + word.length);
+    }
+  }
+  if (!marked.includes(1)) return;
+  // 仅替换文本节点，保留代码语法着色，也不把剪贴板内容当作 HTML。
+  const walker = document.createTreeWalker(host, NodeFilter.SHOW_TEXT);
+  const nodes = [];
+  while (walker.nextNode()) nodes.push(walker.currentNode);
+  let offset = 0;
+  for (const text of nodes) {
+    const parts = [];
+    let run = '', active = false;
+    for (const ch of text.data) {
+      const width = lower.length === original.length ? ch.length : ch.toLowerCase().length;
+      const match = !!marked[offset] || (width > 1 && !!marked[offset + 1]);
+      offset += width;
+      if (match !== active) {
+        if (run) parts.push(active ? node('mark', '', run) : run);
+        active = match;
+        run = '';
+      }
+      run += ch;
+    }
+    if (run) parts.push(active ? node('mark', '', run) : run);
+    if (parts.length > 1 || active) text.replaceWith(...parts);
+  }
+}
+function createCard(item, groupLabel, paper, hit) {
   const card = node('article', 'card ' + item.kind); card.id = 'clip-' + item.id; card.dataset.id = item.id; card.setAttribute('role', 'option'); card.setAttribute('aria-label', titleFor(item) + (isMac() && item.source ? '，' + originLabel(item) : '') + (item.starred ? '，已收藏' : '')); card.draggable = true;
   const surface = node('div', 'card-surface'), head = node('div', 'card-head');
   if (isMac()) head.append(node('time', '', macTime(item.updated)));
@@ -279,6 +322,7 @@ function createCard(item, groupLabel, paper) {
     source.title = sourceName(item.source); head.append(source);
   }
   const content = node('div', 'card-content');
+  const preview = hit?.snippet ?? item.text;
   if (item.kind === 'image') {
     const image = node('img', 'image-thumbnail'); image.alt = titleFor(item); image.decoding = 'async'; content.append(image);
     const showError = message => content.replaceChildren(node('span', 'image-error', message || '无法读取图片'));
@@ -296,26 +340,46 @@ function createCard(item, groupLabel, paper) {
       }
       art.append(icon('link', 14));
     } else art.append(icon('globe', 54));
-    const caption = node('div', 'link-caption'); caption.append(node('strong', '', titleFor(item)), node('small', '', item.text.trim())); content.append(art, caption);
+    const caption = node('div', 'link-caption'); caption.append(node('strong', '', titleFor(item)), node('small', '', hit ? preview : preview.trim())); content.append(art, caption);
   } else if (item.kind === 'color') {
     const color = item.text.trim(), swatch = colorSwatch(color, paper);
     surface.style.setProperty('--clip-color', swatch.background);
     surface.style.setProperty('--swatch-ink', swatch.ink);
     content.textContent = color.toUpperCase();
   } else if (item.kind === 'code') {
-    const code = item.text.slice(0, 650), regex = /(\/\/[^\n]*|#[^\n]*$|"[^"\n]*"|'[^'\n]*'|\b(?:func|struct|var|fn|pub|const|let|function|return|import|export|class|def|if|else|async|await|public|private|new|true|false|null)\b)/gm;
+    const code = preview.slice(0, 650), regex = /(\/\/[^\n]*|#[^\n]*$|"[^"\n]*"|'[^'\n]*'|\b(?:func|struct|var|fn|pub|const|let|function|return|import|export|class|def|if|else|async|await|public|private|new|true|false|null)\b)/gm;
     const codeHost = isMac() ? node('div', 'code-body-wrap') : content;
     let cursor = 0, match; while ((match = regex.exec(code))) { codeHost.append(document.createTextNode(code.slice(cursor, match.index))); codeHost.append(node('span', match[0].startsWith('//') || match[0].startsWith('#') ? 'syntax-comment' : /^["']/.test(match[0]) ? 'syntax-string' : 'syntax-keyword', match[0])); cursor = regex.lastIndex; } codeHost.append(document.createTextNode(code.slice(cursor)));
     if (isMac()) { const kindMark = node('span', 'timeline-kind'); kindMark.append(icon('code', 14)); content.append(kindMark, codeHost); }
   } else {
-    const text = item.text.slice(0, 600), newline = text.indexOf('\n'), firstLine = newline < 0 ? '' : text.slice(0, newline);
+    const text = preview.slice(0, 600), newline = hit ? -1 : text.indexOf('\n'), firstLine = newline < 0 ? '' : text.slice(0, newline);
     if (item.title || firstLine.trim() && firstLine.length < 70) {
       content.append(node('strong', item.title ? 'card-title' : 'card-title card-title-auto', item.title || firstLine.trim()), node('span', 'card-body', item.title ? text : text.slice(newline + 1).trimStart()));
     }
     else content.textContent = text;
   }
+  surface.append(head);
+  if (hit) {
+    const title = content.querySelector('strong');
+    if (title) highlightMatches(title);
+    else if (hit.titleHit && hit.priority === 2) {
+      const label = node('strong', 'match-title', item.title);
+      label.title = item.title;
+      highlightMatches(label);
+      surface.append(label);
+    }
+    const body = content.querySelector('small, .card-body, .code-body-wrap') || content;
+    highlightMatches(body, item.kind === 'color' ? [] : hit.bodyRanges);
+  }
   const foot = node('div', 'card-foot');
-  if (isMac()) {
+  if (hit?.priority === 2 || (hit?.priority === 1 && !['text', 'link'].includes(item.kind))) {
+    const source = hit.priority === 2;
+    const label = node('span', 'card-label match-label', source ? item.source : item.title);
+    label.title = label.textContent;
+    highlightMatches(label);
+    const sourceOnly = source && !hit.titleHit && !hit.bodyRanges.length;
+    foot.append(node('span', 'match-field', source ? (sourceOnly ? '仅来源匹配' : '来源') : '标题'), label);
+  } else if (isMac()) {
     if (item.source) foot.append(cardOrigin(item));
   } else {
     foot.append(node('span', 'card-label', item.kind === 'image' ? `${item.width} × ${item.height}` : groupLabel || sourceName(item.source)));
@@ -328,7 +392,7 @@ function createCard(item, groupLabel, paper) {
     if (name === 'more') { b.setAttribute('aria-haspopup', 'menu'); b.setAttribute('aria-expanded', 'false'); }
     b.append(icon(name, 14)); b.onclick = event => { event.stopPropagation(); action(event); }; b.ondblclick = event => event.stopPropagation(); actions.append(b);
   }
-  foot.append(actions, node('span', 'quick-number')); surface.append(head, content, foot); card.append(surface);
+  foot.append(actions, node('span', 'quick-number')); surface.append(content, foot); card.append(surface);
   card.onclick = event => selectItem(item.id, event.ctrlKey || event.metaKey, event.shiftKey);
   card.ondblclick = event => { event.preventDefault(); selectItem(item.id); use([item.id]); };
   card.oncontextmenu = event => contextMenu(event, item.id);
@@ -504,16 +568,27 @@ function resetFilters() {
 }
 function jumpHistory(id=primary) { $('#search').value=''; resetFilters(); switchTab('all'); if(state.items.some(x=>x.id===id)) { selectItem(id); scrollToItem(id); viewport.focus(); } }
 async function openSettings() {
-  try { receive(await window.clips.state()); } catch {}
+  let snapshot;
+  try { snapshot = await window.clips.state(); receive(snapshot); }
+  catch (error) { notice(errorText(error)); }
+  const startup = $('#setting-startup');
+  const { startupSupported, startupMoved, startupError } = snapshot?.status || {};
   if (isMac()) {
+    startup.closest('label').hidden = !!startupMoved;
+    $('#startup-moved').hidden = !startupMoved;
+    $('#startup-action').value = '';
     $('#settings-heading').tabIndex = -1;
     $('#settings-heading').autofocus = true;
-    $('#setting-startup').closest('label').hidden = true;
+    $('#startup-label').textContent = '登录 macOS 时启动';
+    $('#startup-hint').textContent = startupError || (startupSupported
+      ? '登录后驻留菜单栏，不弹出面板'
+      : '请将 ClipShelf 拖入「应用程序」，从那里打开后再启用');
     $('#setting-ignored-apps').hidden = true;
     $('#setting-ignored-apps-label').hidden = true;
     $('#setting-shortcut').replaceChildren(...['Cmd+Shift+V', 'Cmd+Option+V', 'Option+V'].map(keys => new Option(shortcutLabel(keys), keys)));
   }
-  $('#setting-startup').checked = !!state.settings.openAtLogin; $('#setting-startup').disabled = !state.status.startupSupported; $('#startup-hint').textContent = state.status.startupSupported ? '启动后驻留托盘，不弹出面板；便携版需保留在固定位置' : '请在 Windows 便携版中启用自启动';
+  startup.checked = startup.defaultChecked = !!snapshot?.settings.openAtLogin;
+  startup.disabled = !startupSupported || !!startupError || !!startupMoved;
   const s = state.settings; $('#setting-theme').value = s.theme; $('#setting-shortcut').value = s.shortcut; $('#setting-retention').value = s.retentionDays;
   $('#setting-separator').value = ({ '\n': 'line', '\n\n': 'paragraph', ' ': 'space', '\t': 'tab' })[s.separator] || 'line';
   $('#setting-blur').checked = s.hideOnBlur; $('#setting-motion').checked = s.reduceMotion; $('#setting-compact').checked = s.compact; $('#settings-error').textContent = '';
@@ -540,7 +615,7 @@ function setFiltersOpen(open) {
 }
 function toggleFilters() { setFiltersOpen($('#filters').hidden); render(); }
 function go(delta, extend = false, edge = null) { if (!visible.length) return; const current = Math.max(0, visible.findIndex(x => x.id === primary)); const index = edge === 'first' ? 0 : edge === 'last' ? visible.length - 1 : Math.max(0, Math.min(visible.length - 1, current + delta)); selectItem(visible[index].id, false, extend); viewport.focus({ preventScroll: true }); scrollToItem(primary); }
-$('#search').oninput = () => { primary = anchor = null; selection.clear(); resetScroll(); render(); };
+$('#search').oninput = () => { primary = anchor = pendingSelection = null; selection.clear(); resetScroll(); render(); };
 $('#clear-search').onclick = () => { $('#search').value = ''; resetScroll(); render(); $('#search').focus(); };
 $('#stack-add').onclick = () => stackAction('add');
 $('#import-image').onclick = async () => {
@@ -691,7 +766,24 @@ $('#group-form').onsubmit = async event => {
 $('#preview-edit').onclick = () => openPreview('edit', previewId);
 $('#preview-copy').onclick = () => use([previewId], true); $('#preview-paste').onclick = () => use([previewId]);
 $('#preview-form').onsubmit = async event => { event.preventDefault(); if($('#preview-save').disabled)return; const result = await mutate(previewId ? 'edit' : 'create', previewId, { text: $('#item-text').value, title: $('#item-title').value }, true); if (result.ok) { $('#preview-dialog').close(); notice('已保存'); } else $('#preview-error').textContent = result.error; };
-$('#settings-form').onsubmit = async event => { event.preventDefault(); const result = await mutate('settings', null, { openAtLogin: $('#setting-startup').checked, theme: $('#setting-theme').value, shortcut: $('#setting-shortcut').value, retentionDays: Number($('#setting-retention').value), separator: ({ line: '\n', paragraph: '\n\n', space: ' ', tab: '\t' })[$('#setting-separator').value], hideOnBlur: $('#setting-blur').checked, reduceMotion: $('#setting-motion').checked, compact: $('#setting-compact').checked, captureImages: $('#setting-images').checked, alwaysPlainText: $('#setting-plain').checked, ignoreConfidential: $('#setting-confidential').checked, ignoredApps: $('#setting-ignored-apps').value.split('\n').map(x => x.trim()).filter(Boolean) }, true); if (result.ok) $('#settings-dialog').close(); else $('#settings-error').textContent = result.error; };
+$('#settings-form').onsubmit = async event => {
+  event.preventDefault();
+  const startup = $('#setting-startup'), action = $('#startup-action').value;
+  const settings = {
+    theme: $('#setting-theme').value, shortcut: $('#setting-shortcut').value,
+    retentionDays: Number($('#setting-retention').value),
+    separator: ({ line: '\n', paragraph: '\n\n', space: ' ', tab: '\t' })[$('#setting-separator').value],
+    hideOnBlur: $('#setting-blur').checked, reduceMotion: $('#setting-motion').checked,
+    compact: $('#setting-compact').checked, captureImages: $('#setting-images').checked,
+    alwaysPlainText: $('#setting-plain').checked, ignoreConfidential: $('#setting-confidential').checked,
+    ignoredApps: $('#setting-ignored-apps').value.split('\n').map(x => x.trim()).filter(Boolean)
+  };
+  if (!$('#startup-moved').hidden && action) settings.openAtLogin = action === 'replace';
+  else if (!startup.disabled && startup.checked !== startup.defaultChecked) settings.openAtLogin = startup.checked;
+  const result = await mutate('settings', null, settings, true);
+  if (result.ok) $('#settings-dialog').close();
+  else $('#settings-error').textContent = result.error;
+};
 for (const b of document.querySelectorAll('.close-dialog')) b.onclick = () => b.closest('dialog').close();
 for (const dialog of document.querySelectorAll('dialog')) {
   dialog.addEventListener('click', event => { if (event.target === dialog) { const r = dialog.getBoundingClientRect(); if (event.clientX < r.left || event.clientX > r.right || event.clientY < r.top || event.clientY > r.bottom) dialog.close(); } });
@@ -801,7 +893,7 @@ window.clips.onShow(options => {
   if (!options?.preserve) {
     closeDialogs();
     $('#search').value = '';
-    if (isMac()) { resetFilters(); setFiltersOpen(false); }
+    resetFilters(); setFiltersOpen(false);
     tab = 'all';
     selection.clear();
     primary = anchor = null;

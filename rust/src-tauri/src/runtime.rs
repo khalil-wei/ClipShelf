@@ -35,12 +35,15 @@ struct Saved<'a> {
 struct Body {
     text: Weak<str>,
     html: Weak<str>,
+    title: String,
+    source: String,
     digest: String,
     length: usize,
 }
 #[derive(Default)]
 struct Updates {
     revision: u64,
+    search_revision: u64,
     last: Option<HashMap<String, String>>,
     bodies: HashMap<String, Body>,
 }
@@ -57,8 +60,6 @@ pub struct Runtime {
     pub shortcut: String,
     pub stack_shortcut: bool,
     pub last_sequence: u32,
-    #[cfg(target_os = "windows")]
-    pub last_signature: String,
     pub capture_epoch: u64,
     pub dirty: bool,
     pub directory: PathBuf,
@@ -194,8 +195,6 @@ impl Runtime {
             shortcut: String::new(),
             stack_shortcut: false,
             last_sequence: 0,
-            #[cfg(target_os = "windows")]
-            last_signature: String::new(),
             capture_epoch: 0,
             dirty: false,
             directory,
@@ -224,8 +223,6 @@ impl Runtime {
         self.capture_permission_denied = denied;
         // 恢复权限后从下一次复制开始，跳过权限受限期间已经在剪贴板上的内容。
         self.last_sequence = sequence;
-        #[cfg(target_os = "windows")]
-        self.last_signature.clear();
         true
     }
 
@@ -282,9 +279,10 @@ impl Runtime {
         action: &str,
         ids: &[String],
         value: Option<&Value>,
-        configure: impl Fn(&crate::settings::Settings) -> Result<(), String>,
+        mut configure: impl FnMut(&crate::settings::Settings) -> Result<(), String>,
     ) -> Result<(), String> {
         let before = self.store.clone();
+        let mut configured = false;
         let result = (|| {
             if action == "undo" {
                 self.store = self
@@ -296,14 +294,16 @@ impl Runtime {
                 self.store.mutate(action, ids, value, now())?;
             }
             if action == "settings" {
+                configured = true;
                 configure(&self.store.settings)?;
             }
             self.save()
         })();
         if let Err(error) = result {
             self.store = before;
-            if action == "settings" {
-                let _ = configure(&self.store.settings);
+            if configured {
+                configure(&self.store.settings)
+                    .map_err(|restore| format!("{error}；还原设置失败：{restore}"))?;
             }
             return Err(error);
         }
@@ -490,12 +490,22 @@ impl Runtime {
         self.clean_queue();
         let mut descriptors = HashMap::new();
         let mut projected = Vec::with_capacity(self.store.items.len());
+        let mut search_changed = self.store.items.len() != self.updates.bodies.len();
         for item in &self.store.items {
-            let cached = self.updates.bodies.get(&item.id);
+            let cached = self.updates.bodies.get_mut(&item.id);
+            search_changed |= cached.is_none();
             let same = cached.is_some_and(|body| {
-                body.text
+                if body.title != item.title || body.source != item.source {
+                    body.title.clone_from(&item.title);
+                    body.source.clone_from(&item.source);
+                    search_changed = true;
+                }
+                let same_text = body
+                    .text
                     .upgrade()
-                    .is_some_and(|text| Arc::ptr_eq(&text, &item.text))
+                    .is_some_and(|text| Arc::ptr_eq(&text, &item.text));
+                search_changed |= !same_text;
+                same_text
                     && body
                         .html
                         .upgrade()
@@ -507,6 +517,8 @@ impl Runtime {
                     Body {
                         text: Arc::downgrade(&item.text),
                         html: Arc::downgrade(&item.html),
+                        title: item.title.clone(),
+                        source: item.source.clone(),
                         digest: format!(
                             "{}:{}",
                             media::hash(item.text.as_bytes()),
@@ -525,10 +537,19 @@ impl Runtime {
             .bodies
             .retain(|id, _| descriptors.contains_key(id));
         let queue:Vec<_>=self.queue.iter().filter_map(|id|self.store.items.iter().find(|item|&item.id==id)).map(|item|json!({"id":item.id,"title":if item.title.is_empty(){if item.image.is_some(){"图片".to_owned()}else{prefix(&item.text,60).into_owned()}}else{item.title.clone()},"kind":item.kind})).collect();
-        let mut header = json!({"groups":self.store.groups,"settings":self.store.settings,"paused":self.store.paused,"pauseUntil":self.store.pause_until,"stack":queue,"status":{"version":env!("CARGO_PKG_VERSION"),"platform":std::env::consts::OS,"shortcut":self.shortcut,"native":true,"events":self.events,"reconnecting":false,"dark":self.dark,"error":self.error,"canUndo":self.undo.is_some(),"startupSupported":cfg!(target_os = "windows"),"captureBlocked":self.capture_blocked,"capturePermissionDenied":self.capture_permission_denied,"stackShortcut":self.stack_shortcut}});
+        #[cfg(target_os = "windows")]
+        let startup_supported = true;
+        #[cfg(target_os = "macos")]
+        let startup_supported = crate::mac_startup::supported();
+        let mut header = json!({"groups":self.store.groups,"settings":self.store.settings,"paused":self.store.paused,"pauseUntil":self.store.pause_until,"stack":queue,"status":{"version":env!("CARGO_PKG_VERSION"),"platform":std::env::consts::OS,"shortcut":self.shortcut,"native":true,"events":self.events,"reconnecting":false,"dark":self.dark,"error":self.error,"canUndo":self.undo.is_some(),"startupSupported":startup_supported,"captureBlocked":self.capture_blocked,"capturePermissionDenied":self.capture_permission_denied,"stackShortcut":self.stack_shortcut}});
         let base = self.updates.revision;
         self.updates.revision += 1;
         header["revision"] = json!(self.updates.revision);
+        // 收藏、分组和队列操作只改变展示，不必重新检索全文。
+        if search_changed {
+            self.updates.search_revision = self.updates.revision;
+        }
+        header["searchRevision"] = json!(self.updates.search_revision);
         if full || self.updates.last.is_none() {
             header["items"] = json!(projected);
         } else {
@@ -607,6 +628,39 @@ pub fn prepare_paste(
 
 #[cfg(test)]
 #[test]
+fn search_revision_ignores_star_changes_but_tracks_edits_and_sources() {
+    let directory = std::env::temp_dir().join(format!("clipshelf-search-{}", uuid::Uuid::new_v4()));
+    let mut runtime = Runtime::load(directory.clone(), None).unwrap();
+    runtime.store.add("example", "Editor", "", now());
+    let first = runtime.packet(true);
+    runtime.store.items[0].starred = true;
+    let star = runtime.packet(false);
+    assert_eq!(first["searchRevision"], star["searchRevision"]);
+    assert_ne!(first["revision"], star["revision"]);
+    runtime.store.items[0].html = "<b>example</b>".into();
+    let formatted = runtime.packet(false);
+    assert_eq!(star["searchRevision"], formatted["searchRevision"]);
+    assert_eq!(formatted["patch"]["upserts"][0]["hasFormatting"], true);
+    runtime.store.items[0].title = "Notes".into();
+    let title = runtime.packet(false);
+    assert_ne!(star["searchRevision"], title["searchRevision"]);
+    runtime.store.items[0].source = "Browser".into();
+    let source = runtime.packet(false);
+    assert_ne!(title["searchRevision"], source["searchRevision"]);
+    runtime.store.items[0].text = "edited".into();
+    let body = runtime.packet(false);
+    assert_ne!(source["searchRevision"], body["searchRevision"]);
+    runtime.store.items.clear();
+    assert_ne!(
+        body["searchRevision"],
+        runtime.packet(false)["searchRevision"]
+    );
+    drop(runtime);
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[cfg(test)]
+#[test]
 fn restored_capture_permission_skips_the_existing_clipboard_contents() {
     let directory =
         std::env::temp_dir().join(format!("clipshelf-permission-{}", uuid::Uuid::new_v4()));
@@ -616,10 +670,6 @@ fn restored_capture_permission_skips_the_existing_clipboard_contents() {
         false
     );
 
-    #[cfg(target_os = "windows")]
-    {
-        runtime.last_signature = "synthetic signature".into();
-    }
     assert!(runtime.update_capture_permission(1, true));
     assert_eq!(
         runtime.packet(true)["status"]["capturePermissionDenied"],
@@ -631,8 +681,6 @@ fn restored_capture_permission_skips_the_existing_clipboard_contents() {
         runtime.packet(true)["status"]["capturePermissionDenied"],
         false
     );
-    #[cfg(target_os = "windows")]
-    assert!(runtime.last_signature.is_empty());
     assert!(!runtime.update_capture_permission(4, false));
     assert_eq!(runtime.last_sequence, 3);
 

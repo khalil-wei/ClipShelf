@@ -1,6 +1,6 @@
 [package]
 name = "clipshelf"
-version = "0.6.1"
+version = "0.6.2"
 description = "Local-first clipboard shelf"
 edition = "2021"
 rust-version = "1.90"
@@ -34,6 +34,7 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 tauri-plugin-updater = { version = "2.14.1", default-features = false, features = ["rustls-tls"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+plist = "1"
 semver = "1"
 block2 = "0.6.2"
 dispatch2 = "0.3.1"

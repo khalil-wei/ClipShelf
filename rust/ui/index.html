@@ -59,7 +59,8 @@
 <label class="setting-row"><span>紧凑模式</span><input type="checkbox" id="setting-compact" class="switch"></label>
 <label class="setting-row"><span>减少动态效果</span><input type="checkbox" id="setting-motion" class="switch"></label>
 <label class="setting-row"><span>点击其他窗口时收起</span><input type="checkbox" id="setting-blur" class="switch"></label>
-<label class="setting-row"><span>登录 Windows 时启动<small id="startup-hint">启动后驻留托盘，不弹出面板；便携版需保留在固定位置</small></span><input type="checkbox" id="setting-startup" class="switch"></label>
+<label class="setting-row"><span><span id="startup-label">登录 Windows 时启动</span><small id="startup-hint">启动后驻留托盘，不弹出面板；便携版需保留在固定位置</small></span><input type="checkbox" id="setting-startup" class="switch"></label>
+<label class="setting-row" id="startup-moved" hidden><span>登录启动项指向旧位置<small>保存时可改用当前的 ClipShelf，或移除旧启动项</small></span><select id="startup-action"><option value="">保留旧位置</option><option value="replace">改用当前位置</option><option value="remove">移除启动项</option></select></label>
 </fieldset>
 <fieldset class="setting-section">
 <legend>历史记录</legend>

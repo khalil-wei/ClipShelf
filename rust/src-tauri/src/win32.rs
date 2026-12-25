@@ -278,6 +278,15 @@ impl Clipboard {
         }
         Err("剪贴板正被其他应用占用，请重试".into())
     }
+    fn finish_write(self, owner: isize) -> Result<u32, String> {
+        // 以关闭剪贴板后系统对外发布的序列号为准。解锁后必须确认没有拿到其他应用的写入版本。
+        drop(self);
+        let written = sequence();
+        if owner == 0 || unsafe { GetClipboardOwner() } != owner {
+            return Err("剪贴板内容已更新，请重新选择需要复制的记录。".into());
+        }
+        Ok(written)
+    }
 }
 impl Drop for Clipboard {
     fn drop(&mut self) {
@@ -537,7 +546,7 @@ pub fn html_bytes(html: &str) -> Vec<u8> {
     bytes
 }
 pub fn write_text(owner: isize, text: &str, html: &str) -> Result<u32, String> {
-    let _clipboard = Clipboard::open(owner)?;
+    let clipboard = Clipboard::open(owner)?;
     if unsafe { EmptyClipboard() } == 0 {
         return Err("无法清空剪贴板".into());
     }
@@ -550,18 +559,18 @@ pub fn write_text(owner: isize, text: &str, html: &str) -> Result<u32, String> {
     if !html.is_empty() {
         put(format("HTML Format"), &html_bytes(html))?;
     }
-    Ok(sequence())
+    clipboard.finish_write(owner)
 }
 pub fn write_image(owner: isize, image: &DynamicImage) -> Result<u32, String> {
     let png = crate::media::png(image)?;
     let dib = encode_dib(image)?;
-    let _clipboard = Clipboard::open(owner)?;
+    let clipboard = Clipboard::open(owner)?;
     if unsafe { EmptyClipboard() } == 0 {
         return Err("无法清空剪贴板".into());
     }
     put(format("PNG"), &png)?;
     put(17, &dib)?;
-    Ok(sequence())
+    clipboard.finish_write(owner)
 }
 pub fn encode_dib(image: &DynamicImage) -> Result<Vec<u8>, String> {
     let width = image.width();
@@ -640,7 +649,7 @@ pub fn decode_dib(dib: &[u8]) -> Result<DynamicImage, String> {
     image::load_from_memory_with_format(&bmp, ImageFormat::Bmp)
         .map_err(|_| "无法解码剪贴板位图".into())
 }
-pub fn paste(target: isize, shelf: isize) -> Result<(), String> {
+pub fn paste(target: isize, shelf: isize, expected_sequence: u32) -> Result<(), String> {
     if target == 0 || unsafe { IsWindow(target) } == 0 {
         return Err("目标窗口已失效".into());
     }
@@ -703,6 +712,10 @@ pub fn paste(target: isize, shelf: isize) -> Result<(), String> {
         key(0x56, true),
         key(0x11, true),
     ];
+    // 等待按键释放、窗口激活期间可能发生新复制。零值无法确认内容，不能发送 Ctrl+V。
+    if expected_sequence == 0 || sequence() != expected_sequence {
+        return Err("无法确认剪贴板仍是所选内容。".into());
+    }
     let count = unsafe { SendInput(4, inputs.as_ptr(), std::mem::size_of::<Input>() as i32) };
     if count != 4 {
         if count > 0 {
@@ -969,9 +982,6 @@ fn startup_read_named(name: &str) -> bool {
     }
     true
 }
-pub fn startup_set(value: bool) -> Result<(), String> {
-    startup_set_named("ClipShelf", value)
-}
 fn registry_set(key: &Registry, name: &str, kind: u32, bytes: Option<&[u8]>) -> Result<(), String> {
     let code = unsafe {
         if let Some(bytes) = bytes {
@@ -993,7 +1003,8 @@ fn registry_set(key: &Registry, name: &str, kind: u32, bytes: Option<&[u8]>) -> 
         Err("自启动设置未生效".into())
     }
 }
-fn startup_set_named(name: &str, value: bool) -> Result<(), String> {
+pub fn startup_set(value: bool) -> Result<impl FnOnce() -> Result<(), String>, String> {
+    let name = "ClipShelf";
     let key = registry(RUN_KEY, true)?;
     let previous = registry_value(&key, name);
     let approved = if value {
@@ -1028,14 +1039,19 @@ fn startup_set_named(name: &str, value: bool) -> Result<(), String> {
         }
         Ok(())
     })();
-    if result.is_err() {
-        // Run 和 StartupApproved 必须一起成功；不能在失败时留下半启用的启动项。
-        let _ = registry_set(&key, name, 1, previous.as_deref());
+    // 系统写入或随后保存设置失败时，都要还原原始启动命令及系统禁用状态。
+    let restore = move || {
+        let command = registry_set(&key, name, 1, previous.as_deref());
         if let Some(approved) = &approved {
-            let _ = registry_set(approved, name, 3, previous_approved.as_deref());
+            registry_set(approved, name, 3, previous_approved.as_deref())?;
         }
+        command
+    };
+    if let Err(error) = result {
+        restore()?;
+        return Err(error);
     }
-    result
+    Ok(restore)
 }
 #[cfg(test)]
 mod tests {

@@ -542,6 +542,32 @@ html.macos:not(.dark) .card.code .card-origin { color:#e3e7f0; }
 .macos:not(.show-numbers) .card .quick-number { display:none; }
 .macos .card-actions { flex:none; }
 
+.card mark {
+  color:#402a05; background:#ffda7a; border-radius:3px; text-shadow:none;
+  -webkit-box-decoration-break:clone; box-decoration-break:clone;
+}
+.card .match-field {
+  flex:none; padding:1px 5px; border-radius:4px; white-space:nowrap;
+  font-size:10px; line-height:15px; font-weight:600;
+  background:#dde9fb; color:#25528a; text-shadow:none;
+}
+.card .match-label { min-width:0; font-size:11px; }
+.card .match-title {
+  position:relative; z-index:1; flex:none; margin:0 14px 3px; padding:2px 5px;
+  overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+  font-size:12px; line-height:16px; background:var(--paper); color:var(--fg); border-radius:5px;
+}
+html.macos:not(.dark) .card .match-title { margin-top:12px; margin-right:32px; }
+html:not(.macos).compact .card.link:has(mark) .link-art { display:none; }
+html:not(.macos).compact .card.link:has(mark) .card-content { justify-content:center; background:var(--paper); }
+html .card.link .link-caption small:has(mark) {
+  white-space:normal; overflow-wrap:anywhere; display:-webkit-box;
+  -webkit-box-orient:vertical; -webkit-line-clamp:2;
+}
+html.macos:not(.dark) .card:is(.code,.image) .match-label { color:#fff; }
+html.macos:not(.dark) .card.image .match-label { text-shadow:0 1px 3px #000; }
+.compact .card:has(.match-field):is(:hover,:focus-visible,:focus-within) :is(.format-badge,.quick-number) { display:none; }
+
 /* macOS responsive and compact adjustments */
 html.macos.compact { --card-width:190px; --gap:10px; }
 html.macos.dark.compact { --card-width:168px; --gap:10px; }

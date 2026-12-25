@@ -1,5 +1,5 @@
 use serde_json::Value;
-use std::borrow::Cow;
+use std::{borrow::Cow, collections::HashSet};
 
 const MARKER: char = '\u{e000}';
 pub const ENCODING: &str = "clipshelf-utf16-v1";
@@ -157,11 +157,90 @@ fn lower_bytes(text: &str) -> Vec<u8> {
 pub struct Search {
     patterns: Vec<regex::bytes::Regex>,
 }
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchHit {
+    pub priority: usize,
+    pub title_hit: bool,
+    pub body_ranges: Vec<[usize; 2]>,
+    pub snippet: Option<String>,
+}
+
+// 从小写 UTF-16 的匹配位置回到原文，避免切断 emoji、私用转义和小写展开字符。
+fn snippet(text: &str, ranges: &mut Vec<[usize; 2]>) -> Option<String> {
+    let offset = ranges.iter().map(|r| r[0]).min()?;
+    const CONTEXT: usize = 12;
+    if offset <= CONTEXT
+        && !text
+            .chars()
+            .take(offset)
+            .any(|ch| matches!(ch, '\r' | '\n'))
+    {
+        return None;
+    }
+    let before = offset.saturating_sub(CONTEXT);
+    let after = offset + 240;
+    let mut start = before;
+    let mut skipped = before;
+    let mut end = after.min(text.len());
+    if text.is_ascii() {
+        // 紧凑卡片只能显示几行，避免前面的空行把命中词挤出可见区域。
+        if let Some(newline) = text[start..offset].rfind(['\r', '\n']) {
+            start += newline + 1;
+            skipped = start;
+        }
+    } else {
+        let mut pos = 0;
+        end = 0;
+        start = 0;
+        skipped = 0;
+        while end < text.len() && pos < after {
+            if pos <= before || (pos <= offset && text[..end].ends_with(['\r', '\n'])) {
+                start = end;
+                skipped = pos;
+            }
+            let rest = &text[end..];
+            if let Some((_, size)) = escaped_unit(rest) {
+                end += size;
+                pos += 1;
+            } else {
+                let ch = rest.chars().next()?;
+                end += ch.len_utf8();
+                pos += ch.to_lowercase().map(char::len_utf16).sum::<usize>();
+            }
+        }
+    }
+    // 命中词可能比预览本身更长。只发送预览内的范围，前置省略号占一个 UTF-16 单元。
+    let shift = skipped.saturating_sub(1);
+    ranges.retain_mut(|[from, to]| {
+        if *from >= after {
+            return false;
+        }
+        *from -= shift;
+        *to = (*to).min(after) - shift;
+        true
+    });
+    let mut preview = text[start..end].to_owned();
+    if start > 0 {
+        preview.insert(0, '…');
+    }
+    if end < text.len() {
+        preview.push('…');
+    }
+    Some(preview)
+}
+
 impl Search {
     pub fn new(query: &str) -> Result<Self, String> {
         let mut patterns = Vec::new();
+        let mut seen = HashSet::new();
         for word in crate::content::words(query) {
-            let literal = lower_bytes(word)
+            let bytes = lower_bytes(word);
+            if !seen.insert(bytes.clone()) {
+                continue;
+            }
+            let literal = bytes
                 .iter()
                 .map(|byte| format!(r"\x{byte:02x}"))
                 .collect::<String>();
@@ -172,24 +251,39 @@ impl Search {
         }
         Ok(Self { patterns })
     }
-    pub fn priority(&self, text: &str, title: &str, source: &str) -> Option<usize> {
+    #[cfg(test)]
+    fn priority(&self, text: &str, title: &str, source: &str) -> Option<usize> {
+        self.find(text, title, source).map(|hit| hit.priority)
+    }
+    pub fn find(&self, text: &str, title: &str, source: &str) -> Option<SearchHit> {
         let fields = [text, title, source].map(lower_bytes);
         let mut priority = 0;
+        let mut body_ranges = Vec::new();
+        let mut title_hit = false;
         // 多词可以跨字段命中，优先级由匹配所需的最低优先级字段决定。
         for pattern in &self.patterns {
-            let field = fields.iter().position(|bytes| {
+            let (field, range) = fields.iter().enumerate().find_map(|(field, bytes)| {
                 let mut offset = 0;
                 while let Some(found) = pattern.find_at(bytes, offset) {
                     if found.start() % 2 == 0 {
-                        return true;
+                        return Some((field, [found.start() / 2, found.end() / 2]));
                     }
                     offset = found.start() + 1;
                 }
-                false
+                None
             })?;
             priority = priority.max(field);
+            title_hit |= field == 1;
+            if field == 0 {
+                body_ranges.push(range);
+            }
         }
-        Some(priority)
+        Some(SearchHit {
+            priority,
+            title_hit,
+            snippet: snippet(text, &mut body_ranges),
+            body_ranges,
+        })
     }
 }
 pub fn legacy_json(bytes: &[u8]) -> Result<Value, serde_json::Error> {
@@ -296,6 +390,66 @@ mod tests {
                 .priority("Windows 中文", "", ""),
             Some(0)
         );
+    }
+    #[test]
+    fn search_snippet_preserves_original_units_and_distinguishes_mixed_matches() {
+        let search = Search::new("antigravity setup").unwrap();
+        let text = format!(
+            "{}😀{}Antigravity{}",
+            "İ中".repeat(500),
+            "x".repeat(11),
+            "文".repeat(800)
+        );
+        let hit = search.find(&text, "", "Setup").unwrap();
+        assert_eq!(hit.priority, 2);
+        assert_eq!(hit.body_ranges, [[14, 25]]);
+        let snippet = hit.snippet.unwrap();
+        assert!(snippet.starts_with("…😀xxxxxxxxxxxAntigravity"));
+        assert!(snippet.ends_with('…'));
+        assert!(len(&snippet) < 260);
+        let source = search.find("notes", "", "Antigravity Setup").unwrap();
+        assert!(!source.title_hit && source.body_ranges.is_empty() && source.snippet.is_none());
+        let mixed = search.find("notes", "Setup", "Antigravity").unwrap();
+        assert!(mixed.title_hit && mixed.body_ranges.is_empty());
+        assert_eq!(mixed.priority, 2);
+        let body = format!("{} setup ANTIGRAVITY", "x".repeat(3000));
+        let hit = search.find(&body, "", "").unwrap();
+        assert_eq!(hit.priority, 0);
+        assert!(hit.snippet.unwrap().ends_with(" setup ANTIGRAVITY"));
+        let hit = search
+            .find("示例\r\n\n\nsetup antigravity", "", "")
+            .unwrap();
+        assert_eq!(hit.snippet.as_deref(), Some("…setup antigravity"));
+        assert_eq!(hit.body_ranges, [[7, 18], [1, 6]]);
+    }
+    #[test]
+    fn repeated_terms_share_one_pattern_and_one_range_per_field_match() {
+        let search = Search::new("ANTIGRAVITY setup antigravity SETUP").unwrap();
+        assert_eq!(search.patterns.len(), 2);
+        let hit = search.find("setup Antigravity", "", "").unwrap();
+        assert_eq!(hit.body_ranges, [[6, 17], [0, 5]]);
+        assert_eq!(search.priority("setup", "", "Antigravity"), Some(2));
+        assert_eq!(search.priority("setup", "", ""), None);
+
+        let repeated = Search::new(&"a ".repeat(2048)).unwrap();
+        assert_eq!(repeated.patterns.len(), 1);
+        assert_eq!(repeated.find("a", "", "").unwrap().body_ranges, [[0, 1]]);
+    }
+    #[test]
+    fn long_search_terms_highlight_only_the_visible_part() {
+        let word = "a".repeat(900);
+        let search = Search::new(&word).unwrap();
+        let hit = search
+            .find(&format!("{}{}", "x".repeat(40), word), "", "")
+            .unwrap();
+        assert_eq!(hit.body_ranges, [[13, 253]]);
+        assert_eq!(
+            hit.snippet.unwrap(),
+            format!("…{}{}…", "x".repeat(12), &word[..240])
+        );
+        let hit = search.find(&word, "", "").unwrap();
+        assert!(hit.snippet.is_none());
+        assert_eq!(hit.body_ranges, [[0, 900]]);
     }
     #[test]
     fn search_priority_uses_the_last_field_needed_to_match_all_words() {

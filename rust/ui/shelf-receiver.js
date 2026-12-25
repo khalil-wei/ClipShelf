@@ -1,17 +1,21 @@
 (function(root){
   class ShelfSearch {
-    constructor({fetchMatches,onResult,onError=()=>{}}){Object.assign(this,{fetchMatches,onResult,onError});this.key=null;this.priorities=null;this.token=0;}
+    hits = null;
+    words = [];
+    constructor({fetchMatches,onResult,onError=()=>{}}){Object.assign(this,{fetchMatches,onResult,onError});this.key=null;this.token=0;}
     matches(query,revision){
-      if(!query.trim()){this.key=null;this.priorities=null;this.token++;return null;}
+      if(!query.trim()){this.key=null;this.hits=null;this.words=[];this.token++;return null;}
       const key=JSON.stringify([query,revision]);
       if(this.key!==key){
-        this.key=key;this.priorities=null;const token=++this.token;
+        this.key=key;this.hits=null;const token=++this.token;
+        this.words=[...new Set(query.trim().toLowerCase().split(/\s+/))];
         Promise.resolve().then(()=>this.fetchMatches(query)).then(result=>{
           if(token!==this.token)return;
-          this.priorities=new Map(result.matches);this.onResult();
-        }).catch(error=>{if(token!==this.token)return;this.priorities=new Map();this.onError(error);this.onResult();});
+          this.hits=new Map(result.matches);
+          this.onResult();
+        }).catch(error=>{if(token!==this.token)return;this.hits=new Map();this.onError(error);this.onResult();});
       }
-      return this.priorities;
+      return this.hits;
     }
   }
   class ShelfReceiver {
