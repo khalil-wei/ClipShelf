@@ -8,15 +8,15 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/khalil-wei/ClipShelf/releases/download/v0.6.0/ClipShelf_0.6.0_x64-setup.zip"><img src="docs/images/download-windows.svg" width="196" alt="Download Windows x64 ZIP"></a>
+  <a href="https://github.com/khalil-wei/ClipShelf/releases/download/v0.6.2/ClipShelf_0.6.2_x64-setup.zip"><img src="docs/images/download-windows.svg" width="196" alt="Download Windows x64 ZIP"></a>
   &nbsp;
-  <a href="https://github.com/khalil-wei/ClipShelf/releases/download/v0.6.0/ClipShelf_0.6.0_aarch64.dmg"><img src="docs/images/download-macos.svg" width="196" alt="Download macOS Apple Silicon DMG"></a>
+  <a href="https://github.com/khalil-wei/ClipShelf/releases/download/v0.6.2/ClipShelf_0.6.2_aarch64.dmg"><img src="docs/images/download-macos.svg" width="196" alt="Download macOS Apple Silicon DMG"></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/khalil-wei/ClipShelf/releases/tag/v0.6.0">v0.6.0</a> ·
+  <a href="https://github.com/khalil-wei/ClipShelf/releases/tag/v0.6.2">v0.6.2</a> ·
   <a href="https://github.com/khalil-wei/ClipShelf/releases">All releases</a> ·
-  <a href="https://github.com/khalil-wei/ClipShelf/releases/download/v0.6.0/ClipShelf_0.6.0_aarch64.dmg.sha256">macOS SHA-256</a> ·
+  <a href="https://github.com/khalil-wei/ClipShelf/releases/download/v0.6.2/SHA256SUMS.txt">SHA-256</a> ·
   <a href="README.md">简体中文</a>
 </p>
 
@@ -50,6 +50,8 @@ Launch ClipShelf and copy text or an image. Click where you want to paste, open 
 
 Select a card with the arrow keys. Press <kbd>Space</kbd> to preview it, then press <kbd>Enter</kbd> or double-click to paste. Use <kbd>Shift</kbd> + <kbd>Enter</kbd> for plain text.
 
+Search results show matches in the clip text first, followed by title matches and then source app matches. Items keep their original order within each group. Cards highlight your keywords and show the surrounding text. The label **仅来源匹配** means only the source app name matched.
+
 ## Installation and updates
 
 **Windows** · x64 · WebView2
@@ -58,7 +60,11 @@ Extract the ZIP and run the installer. If you are upgrading from 0.5.9 or earlie
 
 **macOS** · Apple Silicon · macOS 12.3+
 
-Open the DMG, drag ClipShelf into Applications, and launch it from there. To update, quit ClipShelf from the menu bar before replacing the app.
+Open the DMG, drag ClipShelf into Applications, and launch it from there.
+
+- **Start at login.** In Preferences, turn on **登录 macOS 时启动** and save. At your next login, ClipShelf will appear in the menu bar without opening the panel.
+- **Check for updates.** In version 0.6.2 or later, open **Preferences → About** and click **检查更新**. If an update is available, click **下载 DMG** to download it in your browser. On earlier versions, use the download button at the top of this page.
+- **Install the update.** Quit ClipShelf from the menu bar, open the new DMG, drag ClipShelf into Applications, and choose **Replace**. Then reopen ClipShelf.
 
 > This build uses an ad hoc signature and has not been notarized by Apple. macOS may block the first launch. You may need to grant permission again after an update.
 

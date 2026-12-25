@@ -8,15 +8,15 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/khalil-wei/ClipShelf/releases/download/v0.6.0/ClipShelf_0.6.0_x64-setup.zip"><img src="docs/images/download-windows.svg" width="196" alt="下载 Windows x64 ZIP"></a>
+  <a href="https://github.com/khalil-wei/ClipShelf/releases/download/v0.6.2/ClipShelf_0.6.2_x64-setup.zip"><img src="docs/images/download-windows.svg" width="196" alt="下载 Windows x64 ZIP"></a>
   &nbsp;
-  <a href="https://github.com/khalil-wei/ClipShelf/releases/download/v0.6.0/ClipShelf_0.6.0_aarch64.dmg"><img src="docs/images/download-macos.svg" width="196" alt="下载 macOS Apple Silicon DMG"></a>
+  <a href="https://github.com/khalil-wei/ClipShelf/releases/download/v0.6.2/ClipShelf_0.6.2_aarch64.dmg"><img src="docs/images/download-macos.svg" width="196" alt="下载 macOS Apple Silicon DMG"></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/khalil-wei/ClipShelf/releases/tag/v0.6.0">v0.6.0</a> ·
+  <a href="https://github.com/khalil-wei/ClipShelf/releases/tag/v0.6.2">v0.6.2</a> ·
   <a href="https://github.com/khalil-wei/ClipShelf/releases">所有版本</a> ·
-  <a href="https://github.com/khalil-wei/ClipShelf/releases/download/v0.6.0/ClipShelf_0.6.0_aarch64.dmg.sha256">macOS SHA-256</a> ·
+  <a href="https://github.com/khalil-wei/ClipShelf/releases/download/v0.6.2/SHA256SUMS.txt">SHA-256</a> ·
   <a href="README.en.md">English</a>
 </p>
 
@@ -50,6 +50,8 @@
 
 用方向键选中卡片，按 <kbd>Space</kbd> 预览，按 <kbd>Enter</kbd> 或双击粘贴。只想要文字时，按 <kbd>Shift</kbd> + <kbd>Enter</kbd> 去掉格式。
 
+搜索时，正文匹配的记录排在最前，其次是标题，最后是来源应用。同一优先级保留原有顺序。卡片会高亮关键词并显示附近的正文。如果只有应用名匹配，卡片会标注「仅来源匹配」。
+
 ## 安装与更新
 
 **Windows** · x64 · WebView2
@@ -58,7 +60,11 @@
 
 **macOS** · Apple Silicon · macOS 12.3+
 
-打开 DMG，将 ClipShelf 拖入「应用程序」，再从那里启动。更新时先从菜单栏退出 ClipShelf，再用新版替换。
+打开 DMG，将 ClipShelf 拖入「应用程序」，再从那里启动。
+
+- **登录启动**　在「偏好设置」中开启「登录 macOS 时启动」并保存。下次登录时，ClipShelf 会驻留菜单栏，不弹出面板。
+- **检查更新**　从 0.6.2 起，打开「偏好设置 → 关于」，点击「检查更新」。有新版时，点击「下载 DMG」在浏览器中下载。使用旧版时，可直接从本页顶部下载。
+- **安装新版**　从菜单栏退出 ClipShelf，打开下载的 DMG，将 ClipShelf 拖入「应用程序」并选择「替换」，再重新打开。
 
 > 此版本使用临时签名，未经 Apple 公证。macOS 可能阻止首次打开，更新后可能需要重新授权。
 
