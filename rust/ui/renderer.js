@@ -148,7 +148,6 @@ function render() {
       else hint.textContent = shortcutLabel(hint.textContent);
     }
     $('#about-settings').textContent = '关于';
-    $('#update-action').hidden = true;
   }
   document.documentElement.classList.toggle('dark', settings.theme === 'dark' || settings.theme === 'system' && state.status.dark);
   document.documentElement.classList.toggle('compact', settings.compact || window.innerHeight < (isMac() ? 290 : 345));
@@ -590,30 +589,50 @@ $('#paste-settings').onclick = async () => {
   } catch (error) { notice(errorText(error)); }
 };
 $('#about').onclick = $('#about-settings').onclick = () => {
+  if (isMac()) {
+    aboutSession++;
+    updateVersion = undefined;
+    const button = $('#update-action');
+    button.textContent = '检查更新';
+    $('#update-status').textContent = button.disabled ? '正在等待上次操作完成…' : '';
+  }
   $('#about-version').textContent = isMac()
     ? (state.status.version ? `版本 ${state.status.version}` : '')
     : `ClipShelf ${state.status.version || ''} · 本地剪贴板 · ${state.status.events ? 'Windows 事件采集' : '轮询采集'}`;
   $('#about-dialog').showModal();
 };
-let updateVersion;
+let updateVersion, aboutSession = 0;
+const macInstallHint = '下载后请退出 ClipShelf，打开 DMG，将 ClipShelf 拖入「应用程序」并选择「替换」。';
 $('#update-action').onclick = async event => {
   const button = event.currentTarget;
   const status = $('#update-status');
+  const session = aboutSession;
+  let version = updateVersion, message;
   button.disabled = true;
   try {
-    if (updateVersion) {
-      status.textContent = '正在下载并验证更新，完成后将退出并安装…';
-      await window.clips.installUpdate(updateVersion);
-    } else {
+    if (!version) {
       status.textContent = '正在检查更新…';
-      ({ version: updateVersion } = await window.clips.checkUpdate());
-      status.textContent = updateVersion ? `发现 ${updateVersion}。安装时 ClipShelf 将退出，完成后自动打开。` : '当前已是最新版本。';
+      ({ version } = await window.clips.checkUpdate());
+      if (!version) message = '当前已是最新版本。';
+      else if (isMac()) message = `发现新版本 ${version}（Apple Silicon）。${macInstallHint}`;
+      else message = `发现 ${version}。安装时 ClipShelf 将退出，完成后自动打开。`;
+    } else if (isMac()) {
+      await window.clips.downloadUpdate(version);
+      version = undefined;
+      message = '已在浏览器中打开下载链接。' + macInstallHint;
+    } else {
+      message = '正在下载并验证更新，完成后将退出并安装…';
+      status.textContent = message;
+      await window.clips.installUpdate(version);
     }
   } catch (error) {
-    status.textContent = typeof error === 'string' ? error : '更新失败，请稍后重试。';
-    updateVersion = undefined;
+    message = typeof error === 'string' ? error : '更新失败，请稍后重试。';
+    version = undefined;
   } finally {
-    button.textContent = updateVersion ? '安装更新' : '检查更新';
+    // 后端一次只处理一个更新请求。重新打开「关于」后只解锁按钮，不沿用上次结果。
+    updateVersion = session === aboutSession ? version : undefined;
+    status.textContent = session === aboutSession ? message : '';
+    button.textContent = updateVersion ? (isMac() ? '下载 DMG' : '安装更新') : '检查更新';
     button.disabled = false;
     const dialog = $('#about-dialog');
     if (dialog.open && !dialog.contains(document.activeElement)) button.focus();

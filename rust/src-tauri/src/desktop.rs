@@ -1,4 +1,6 @@
 #[cfg(target_os = "macos")]
+use crate::mac_update::Update;
+#[cfg(target_os = "macos")]
 use crate::macos as platform;
 #[cfg(target_os = "windows")]
 use crate::win32 as platform;
@@ -33,9 +35,7 @@ pub struct AppState {
     hiding: AtomicBool,
     quitting: AtomicBool,
     flushed: AtomicBool,
-    #[cfg(target_os = "windows")]
     updating: AtomicBool,
-    #[cfg(target_os = "windows")]
     available_update: Mutex<Option<Update>>,
     #[cfg(target_os = "macos")]
     dock_free: AtomicBool,
@@ -58,9 +58,7 @@ impl AppState {
             hiding: AtomicBool::new(false),
             quitting: AtomicBool::new(false),
             flushed: AtomicBool::new(false),
-            #[cfg(target_os = "windows")]
             updating: AtomicBool::new(false),
-            #[cfg(target_os = "windows")]
             available_update: Mutex::new(None),
             #[cfg(target_os = "macos")]
             dock_free: AtomicBool::new(false),
@@ -139,13 +137,13 @@ fn install_update(
         .map_err(|_| "历史保存失败，已停止更新。请确认磁盘可写后重试。")?;
     install()
 }
-#[cfg(target_os = "windows")]
 async fn update(
     app: &tauri::AppHandle,
     s: &Arc<AppState>,
-    install: bool,
+    check: bool,
     args: Option<Value>,
 ) -> Result<Value, String> {
+    #[cfg(target_os = "windows")]
     if !app.config().plugins.0.contains_key("updater") {
         return Err("此安装包未启用一键更新。".into());
     }
@@ -153,16 +151,25 @@ async fn update(
         return Err("正在处理更新，请稍候。".into());
     }
     let _updating = Flag(&s.updating);
-    if !install {
+    if check {
+        #[cfg(target_os = "windows")]
         let updater = app
             .updater_builder()
             .timeout(Duration::from_secs(30))
             .build()
             .map_err(|_| "无法初始化更新检查。")?;
+        #[cfg(target_os = "windows")]
         let available = updater
             .check()
             .await
             .map_err(|_| "无法检查更新，请确认网络可访问 GitHub 后重试。")?;
+        #[cfg(target_os = "macos")]
+        let available = {
+            let current = app.package_info().version.clone();
+            tauri::async_runtime::spawn_blocking(move || crate::mac_update::check(&current))
+                .await
+                .map_err(|_| "检查更新失败，请重试。")??
+        };
         let result = json!({"version": available.as_ref().map(|update| &update.version)});
         *s.available_update.lock().unwrap() = available;
         return Ok(result);
@@ -171,13 +178,21 @@ async fn update(
         .as_ref()
         .and_then(|args| args.get("version"))
         .and_then(Value::as_str);
-    let mut update = s
+    let update = s
         .available_update
         .lock()
         .unwrap()
         .take()
         .filter(|update| Some(update.version.as_str()) == version)
         .ok_or("请先重新检查更新。")?;
+    #[cfg(target_os = "macos")]
+    platform::open_update_download(&update.url)?;
+    #[cfg(target_os = "windows")]
+    download_and_install(s, update).await?;
+    Ok(json!({"ok":true}))
+}
+#[cfg(target_os = "windows")]
+async fn download_and_install(s: &Arc<AppState>, mut update: Update) -> Result<(), String> {
     // Tauri 的检查超时不会传给安装包下载。
     update.timeout = Some(Duration::from_secs(60));
     let bytes = update
@@ -193,8 +208,7 @@ async fn update(
         })
     })
     .await
-    .map_err(|_| "安装任务失败，请重试。")??;
-    Ok(json!({"ok":true}))
+    .map_err(|_| "安装任务失败，请重试。")?
 }
 fn shelf(app: &tauri::AppHandle) -> Option<WebviewWindow> {
     app.get_webview_window("shelf")
@@ -1035,11 +1049,12 @@ async fn clips(
     if shared.quitting.load(Ordering::SeqCst) {
         return Err("应用正在退出".into());
     }
-    if ["update-check", "update-install"].contains(&command.as_str()) {
-        #[cfg(target_os = "windows")]
-        return update(&app, &shared, command == "update-install", args).await;
-        #[cfg(target_os = "macos")]
-        return Err("此安装包未启用一键更新。".into());
+    #[cfg(target_os = "windows")]
+    let update_action = "update-install";
+    #[cfg(target_os = "macos")]
+    let update_action = "update-download";
+    if command == "update-check" || command == update_action {
+        return update(&app, &shared, command == "update-check", args).await;
     }
     // 在接收请求时占位，重复点击必须立即拒绝，不能在线程池排队后再次粘贴。
     let modal = ["image-import", "image-export"].contains(&command.as_str());

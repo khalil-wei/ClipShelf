@@ -55,6 +55,7 @@
     exportImage: id => request('image-export', { id }),
     importImage: () => request('image-import'),
     checkUpdate: () => request('update-check'),
+    downloadUpdate: version => request('update-download', { version }),
     installUpdate: version => request('update-install', { version }),
     hide: () => notify('hide'),
     resize: (height, finish = false) => notify('resize', { height, finish }),

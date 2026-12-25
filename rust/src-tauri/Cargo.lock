@@ -534,6 +534,7 @@ dependencies = [
  "objc2-foundation",
  "regex",
  "security-framework",
+ "semver",
  "serde",
  "serde_json",
  "sha2",

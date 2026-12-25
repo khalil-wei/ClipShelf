@@ -640,16 +640,27 @@ pub fn can_auto_paste() -> bool {
     on_main(|| CGPreflightPostEventAccess())
 }
 
+fn open_url(address: &str) -> bool {
+    let url = NSURL::URLWithString(&NSString::from_str(address));
+    url.is_some_and(|url| NSWorkspace::sharedWorkspace().openURL(&url))
+}
+
+pub fn open_update_download(address: &str) -> Result<(), String> {
+    if on_main(|| open_url(address)) {
+        Ok(())
+    } else {
+        Err("无法打开浏览器，请检查默认浏览器设置后重试。".into())
+    }
+}
+
 pub fn open_paste_settings() -> Result<(), String> {
     on_main(|| {
         // 仅在用户点击授权入口时请求权限，避免系统弹窗打断焦点恢复。
         if CGPreflightPostEventAccess() || CGRequestPostEventAccess() {
             return Ok(());
         }
-        let url = NSURL::URLWithString(&NSString::from_str(
-            "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
-        ));
-        if url.is_some_and(|url| NSWorkspace::sharedWorkspace().openURL(&url)) {
+        if open_url("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
+        {
             Ok(())
         } else {
             Err("请在系统设置 → 隐私与安全性 → 辅助功能中允许 ClipShelf。".into())
