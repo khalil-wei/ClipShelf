@@ -66,9 +66,9 @@ Open the DMG, drag ClipShelf into Applications, and launch it from there.
 - **Check for updates.** In version 0.6.2 or later, open **Preferences → About** and click **检查更新**. If an update is available, click **下载 DMG** to download it in your browser. On earlier versions, use the download button at the top of this page.
 - **Install the update.** Quit ClipShelf from the menu bar, open the new DMG, drag ClipShelf into Applications, and choose **Replace**. Then reopen ClipShelf.
 
-> This build uses an ad hoc signature and has not been notarized by Apple. macOS may block the first launch. You may need to grant permission again after an update.
+> macOS packages with an ad hoc signature are distributed without Apple notarization. An update may require a new Accessibility grant, including the first upgrade to a Developer ID build.
 
-To enable automatic paste, click **开启自动粘贴…** at the bottom of the panel and allow ClipShelf in **System Settings → Privacy & Security → Accessibility**. If the switch is already on and the prompt persists, click **已授权？重启生效** to restart ClipShelf. Without permission, double-clicking a card copies the item and returns you to the original app. Press `⌘V` to paste.
+To enable automatic paste, click **开启自动粘贴…** at the bottom of the panel and allow ClipShelf in **System Settings → Privacy & Security → Accessibility**. If the switch is already on and the prompt persists after restarting, remove the old ClipShelf entry, add ClipShelf from Applications, and restart it again. Without permission, double-clicking a card copies the item and returns you to the original app. Press `⌘V` to paste.
 
 ## Organize your clipboard
 
