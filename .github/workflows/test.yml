@@ -107,7 +107,7 @@ jobs:
           assets=("$dmg" "$dmg.sha256")
           if [[ "$TAG" == *-r* ]] && jq -e 'any(.assets[]; .name == "SHA256SUMS.txt")' release.json >/dev/null; then
             gh release download "$target" --pattern SHA256SUMS.txt --output SHA256SUMS.previous
-            awk -v dmg="$dmg" '$2 != dmg && $2 != "*" dmg' SHA256SUMS.previous > SHA256SUMS.txt
+            awk -v dmg="$dmg" '{ sub(/\r$/, ""); if ($2 != dmg && $2 != "*" dmg) print }' SHA256SUMS.previous > SHA256SUMS.txt
             cat "$dmg.sha256" >> SHA256SUMS.txt
             assets+=(SHA256SUMS.txt)
           fi
